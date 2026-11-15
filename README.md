@@ -9,6 +9,11 @@ Battery state-of-health (SOH) classification from voltage/current cycling data, 
 * Command-line workflows for AMOTF building, `train` / `run_all`, and progressive **dataset-sweep** experiments.
 * Feature-export scripts under `extract_feature/` for preparing labels and paths from multi-source archives.
 
+The current code uses the original sparse AMOTF construction. Before an AMOTF
+NPZ tensor is passed to the model, each image channel is transformed with
+`log1p` and independently min-max normalized to `[0, 1]`. The former dense-field
+AMOTF v2 construction is retained only in the repository history.
+
 ## 1. Setup
 
 ### 1.1 Environments
@@ -187,8 +192,7 @@ python run_battery_soh_dino.py train \
   --input_mode amotf_npz \
   --finetune_backbone \
   --lr 5e-4 \
-  --npz_norm log1p_global \
-  --npz_global_max_log 10.0 \
+  --npz_norm log1p_minmax \
   --use_class_weights \
   --backbone_lr_mult 0.1 \
   --lr_scheduler cosine_warmup \
@@ -219,8 +223,7 @@ python run_battery_soh_dino.py run_all \
   --run_name exp_full_finetune_run_all \
   --finetune_backbone \
   --lr 5e-4 \
-  --npz_norm log1p_global \
-  --npz_global_max_log 10.0 \
+  --npz_norm log1p_minmax \
   --use_class_weights \
   --backbone_lr_mult 0.1 \
   --lr_scheduler cosine_warmup \
@@ -257,7 +260,7 @@ python train/soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py dat
   --use_class_weights \
   --lr 5e-4 --backbone_lr_mult 0.1 \
   --lr_scheduler cosine_warmup --lr_warmup_ratio 0.1 --lr_min 1e-6 \
-  --npz_norm log1p_global --npz_global_max_log 10.0 \
+  --npz_norm log1p_minmax \
   --hf_local_only
 ```
 
@@ -275,7 +278,7 @@ python train/soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py dat
   --use_class_weights \
   --lr 5e-4 --backbone_lr_mult 0.1 \
   --lr_scheduler cosine_warmup --lr_warmup_ratio 0.1 --lr_min 1e-6 \
-  --npz_norm log1p_global --npz_global_max_log 10.0 \
+  --npz_norm log1p_minmax \
   --hf_local_only
 ```
 
@@ -393,8 +396,7 @@ python run_battery_soh_dino.py run_all \
   --run_name exp_full_finetune_run_all \
   --finetune_backbone \
   --lr 5e-4 \
-  --npz_norm log1p_global \
-  --npz_global_max_log 10.0 \
+  --npz_norm log1p_minmax \
   --use_class_weights \
   --backbone_lr_mult 0.1 \
   --lr_scheduler cosine_warmup \

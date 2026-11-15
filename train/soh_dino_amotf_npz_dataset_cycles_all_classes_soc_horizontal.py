@@ -67,7 +67,7 @@
 #   --chan_hidden 0 \
 #   --chan_norm group \
 #   --chan_dropout 0.0 \
-#   --npz_norm log1p_global \
+#   --npz_norm log1p_minmax \
 #   --npz_global_max_log 10.0 \
 #   --finetune_backbone \
 #   --use_class_weights \
@@ -1648,13 +1648,13 @@ class DualImageDataset:
         input_mode: str,
         img_size: int,
         *,
-        npz_norm: str = "log1p_global",
+        npz_norm: str = "log1p_minmax",
         npz_global_max_log: float = 10.0,
     ):
         self.records = list(records)
         self.input_mode = str(input_mode)
         self.img_size = int(img_size)
-        self.npz_norm = str(npz_norm or "log1p_global").strip().lower()
+        self.npz_norm = str(npz_norm or "log1p_minmax").strip().lower()
         self.npz_global_max_log = float(npz_global_max_log)
 
         self.input_channels = 3
@@ -1713,9 +1713,15 @@ class DualImageDataset:
         else:
             hwk = a
         hwk = np.nan_to_num(hwk, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
-        mode = str(getattr(self, "npz_norm", "log1p_global") or "log1p_global").strip().lower()
+        mode = str(getattr(self, "npz_norm", "log1p_minmax") or "log1p_minmax").strip().lower()
 
-        if mode in ("per_sample_minmax", "sample_minmax", "minmax", "legacy"):
+        if mode in ("log1p_minmax", "log1p_then_minmax", "log1p_per_channel"):
+            eps = np.float32(1e-8)
+            hwk = np.log1p(np.maximum(hwk, np.float32(0.0)))
+            vmin = np.min(hwk, axis=(0, 1), keepdims=True)
+            vmax = np.max(hwk, axis=(0, 1), keepdims=True)
+            hwk = np.clip((hwk - vmin) / np.maximum(vmax - vmin, eps), 0.0, 1.0)
+        elif mode in ("per_sample_minmax", "sample_minmax", "minmax", "legacy"):
             eps = np.float32(1e-6)
             vmin = np.min(hwk, axis=(0, 1), keepdims=True)
             vmax = np.max(hwk, axis=(0, 1), keepdims=True)
@@ -2182,7 +2188,7 @@ def train_dino_soh_classifier(
     chan_hidden: int = 0,
     chan_norm: str = "group",
     chan_dropout: float = 0.0,
-    npz_norm: str = "log1p_global",
+    npz_norm: str = "log1p_minmax",
     npz_global_max_log: float = 10.0,
     use_lora: bool = False,
     lora_backend: str = "auto",
@@ -3302,7 +3308,7 @@ def run_dataset_sweep(
     chan_hidden: int = 0,
     chan_norm: str = "group",
     chan_dropout: float = 0.0,
-    npz_norm: str = "log1p_global",
+    npz_norm: str = "log1p_minmax",
     npz_global_max_log: float = 10.0,
     use_lora: bool = False,
     lora_backend: str = "auto",
@@ -3617,7 +3623,7 @@ def main() -> int:
     ap_sw.add_argument("--chan_norm", choices=["group", "none"], default="group")
     ap_sw.add_argument("--chan_dropout", type=float, default=0.0)
 
-    ap_sw.add_argument("--npz_norm", choices=["log1p_global", "per_sample_minmax", "none"], default="log1p_global")
+    ap_sw.add_argument("--npz_norm", choices=["log1p_minmax", "log1p_then_minmax", "log1p_global", "per_sample_minmax", "none"], default="log1p_minmax")
     ap_sw.add_argument("--npz_global_max_log", type=float, default=10.0)
 
     ap_sw.add_argument("--finetune_backbone", dest="finetune_backbone", action="store_true")
