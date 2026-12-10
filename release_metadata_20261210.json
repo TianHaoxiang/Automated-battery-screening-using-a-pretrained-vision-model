@@ -1,5 +1,5 @@
 {
-  "status": "published",
+  "status": "draft_upload_in_progress",
   "manuscript_title": "Automated screening of large-scale retired batteries without manual labeling via a pretrained vision model beyond the battery domain",
   "manuscript_journal": "Energy & Environmental Science",
   "manuscript_status": "accepted 2026-12-09; article DOI, volume, issue, and pages pending",
@@ -32,8 +32,8 @@
     "png_and_amotf_assets_copied_from_historical_local_outputs": 80900
   },
   "audit": "Audit.tar.gz; docs/RAW_DATA_RECONCILIATION.md",
-  "model_output": "absent; official DINOv3 pretrained checkpoint unavailable during this release",
-  "publication": "Curated Zenodo version 25044480 published; GitHub release branch submitted without changing main.",
+  "model_output": "absent from the data package; a new cell-disjoint DINOv3 training run is in progress locally",
+  "publication": "Curated Zenodo version 25044480 is an unpublished draft; GitHub draft PR is open without changing main.",
   "curated_zenodo_record": "https://zenodo.org/records/25044480",
   "curated_zenodo_version_doi": "10.5281/zenodo.25044480"
 }
