@@ -1,127 +1,15 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-#
-# 自包含单文件：AMOTF NPZ + DINO SOH（横轴 SOC），不依赖同目录其它训练/核心模块。
-#
-# === 必须先读：train 与 npz ===
-# - train --input_mode amotf_npz 要求各样本已存在合法 amotf_charge*.npz / amotf_discharge*.npz（见 build_amotf）。
-# - 若未构建，请先 build_amotf；或直接用 run_all（内部会先 build 再对「曲线交集」训练）。
-# - max_points 与文件名后缀 _mp{值} 规则同 dataset_sweep 脚本说明。
-#
-# === 脚本用途 ===
-# - build_amotf: 从 labels_csv 批量写 AMOTF 到各 original_path/amotf/
-# - train: 全量（或 k 折）SOH 分类训练
-# - run_all: build_amotf → 写交集 labels → 依次 train(amotf_npz) 与 train(png) → 对比表
-#
-# === 命令行（复制后按需改路径；续行反斜杠后勿再跟字符）===
-#
-# --- 帮助 ---
-# python soh_dino_amotf_npz_soc_horizontal.py --help
-# python soh_dino_amotf_npz_soc_horizontal.py build_amotf --help
-# python soh_dino_amotf_npz_soc_horizontal.py train --help
-# python soh_dino_amotf_npz_soc_horizontal.py run_all --help
-#
-# --- build_amotf（默认 max_points=2000）---
-# python /mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/scripts/battery-soh-dino/train/soh_dino_amotf_npz_soc_horizontal.py build_amotf \
-#   --labels_csv /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/features/soh_classification_results.csv
-#
-# --- build_amotf（多进程 / 覆盖）---
-# python /mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/scripts/battery-soh-dino/train/soh_dino_amotf_npz_soc_horizontal.py build_amotf \
-#   --labels_csv /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/features/soh_classification_results.csv \
-#   --max_points 2000 \
-#   --m 5 \
-#   --tau 1 \
-#   --spans 1,2,4,8 \
-#   --out_size 0 \
-#   --overwrite \
-#   --num_workers 4
-#
-# --- train（在已有 npz 后；--epoch 与 --epochs 等价，与 dataset_sweep / CMAOTN 脚本一致）---
-# python /mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/scripts/battery-soh-dino/train/soh_dino_amotf_npz_soc_horizontal.py train \
-#   --labels_csv /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/features/soh_classification_results.csv \
-#   --runs_root /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/soh_amotf_dino_runs \
-#   --run_name exp_full_soc_horizontal_npz \
-#   --input_mode amotf_npz \
-#   --max_points 2000 \
-#   --kfold 5 \
-#   --seed 42 \
-#   --img_size 224 \
-#   --batch_size 24 \
-#   --epochs 50 \
-#   --lr 5e-4 \
-#   --weight_decay 1e-4 \
-#   --lr_scheduler cosine_warmup \
-#   --lr_warmup_ratio 0.1 \
-#   --lr_min 1e-6 \
-#   --lr_plateau_factor 0.5 \
-#   --lr_plateau_patience 2 \
-#   --backbone_lr_mult 0.1 \
-#   --num_workers 4 \
-#   --fusion concat \
-#   --val_ratio 0.2 \
-#   --metric_for_best macro_f1 \
-#   --confidence_gap_threshold 0.3 \
-#   --chan_proj mlp \
-#   --chan_hidden 0 \
-#   --chan_norm group \
-#   --chan_dropout 0.0 \
-#   --npz_norm log1p_minmax \
-#   --npz_global_max_log 10.0 \
-#   --finetune_backbone \
-#   --use_class_weights \
-#   --hf_model_id facebook/dinov3-convnext-tiny-pretrain-lvd1689m
-#
-# --- train：可选追加 ---
-#   --split_indices_json "" \
-#   --exclude_samples_txt "" \
-#   --use_lora --lora_backend auto --lora_r 8 --lora_alpha 16.0 --lora_dropout 0.0 \
-#   --lora_targets pwconv,fc,qkv,proj \
-#   --allow_fallback_backbone \
-#   --hf_local_only
-#
-# --- run_all（一条命令完成 build + 双模态训练 + compare_table.csv）---
-# python /mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/scripts/battery-soh-dino/train/soh_dino_amotf_npz_soc_horizontal.py run_all \
-#   --labels_csv /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/features/soh_classification_results.csv \
-#   --runs_root /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/soh_amotf_dino_runs \
-#   --run_name exp_full_finetune_run_all \
-#   --max_points 2000 \
-#   --m 5 \
-#   --tau 1 \
-#   --spans 1,2,4,8 \
-#   --out_size 0 \
-#   --overwrite \
-#   --num_workers_build 4 \
-#   --kfold 5 \
-#   --seed 42 \
-#   --img_size 224 \
-#   --batch_size 24 \
-#   --epochs 50 \
-#   --lr 5e-4 \
-#   --weight_decay 1e-4 \
-#   --lr_scheduler cosine_warmup \
-#   --lr_warmup_ratio 0.1 \
-#   --lr_min 1e-6 \
-#   --lr_plateau_factor 0.5 \
-#   --lr_plateau_patience 2 \
-#   --backbone_lr_mult 0.1 \
-#   --num_workers 4 \
-#   --fusion concat \
-#   --val_ratio 0.2 \
-#   --metric_for_best macro_f1 \
-#   --confidence_gap_threshold 0.3 \
-#   --chan_proj mlp \
-#   --chan_hidden 0 \
-#   --chan_norm group \
-#   --chan_dropout 0.0 \
-#   --npz_norm log1p_minmax \
-#   --npz_global_max_log 10.0 \
-#   --finetune_backbone \
-#   --use_class_weights \
-#   --hf_model_id facebook/dinov3-convnext-tiny-pretrain-lvd1689m
-#
-# --- run_all：仅离线（已缓存权重）在上一段末尾追加 ---
-#   --hf_local_only
+"""Build AMOTF representations and train the retired-battery SOH classifier.
 
+The public root launcher dispatches build_amotf, train, and run_all here.
+Each qualified complete charge-discharge cycle needs a curve.csv. Training in
+amotf_npz mode needs paired charge/discharge NPZ files built with the same
+max_points setting. Charge and discharge are encoded separately; the loader's
+log1p_minmax option acts on encoded NPZ channels, after signal preprocessing.
+See README.md and docs/REPRODUCIBILITY.md for portable commands and release
+limitations. Historical filenames and stored paths are retained for compatibility.
+"""
 
 import argparse
 import csv
@@ -216,6 +104,10 @@ def _resolve_relative_data_path(p: str) -> str:
     candidates: List[str] = []
     env_root = str(os.environ.get("BATTERY_SOH_DINO_DATA_ROOT", "")).strip()
     if env_root:
+        if rel.startswith("no_title_outputs/features/"):
+            current = os.path.join(env_root, "Data", "Data_Process_Output", "features", rel[len("no_title_outputs/features/"):])
+            if os.path.exists(current):
+                return os.path.normpath(current)
         candidates.append(env_root)
     candidates.extend(KNOWN_LINUX_ROOTS)
     candidates.append(str(_repo_root()))
@@ -322,6 +214,9 @@ def _default_labels_csv() -> str:
     )
 
 def _default_runs_root() -> str:
+    data_root = str(os.environ.get("BATTERY_SOH_DINO_DATA_ROOT", "")).strip()
+    if data_root:
+        return os.path.join(data_root, "Data", "Model_Output")
     return os.path.join(
         _platform_root(),
         "Battery",
@@ -3668,7 +3563,7 @@ def _parse_spans(s: str) -> List[int]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="AMOTF image build + DINOv3 SOH classification (SOC-horizontal, full-data only)."
+        description="AMOTF construction and capacity-based SOH classification with DINOv3 ConvNeXt-Tiny (relative SOC alignment)."
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
 

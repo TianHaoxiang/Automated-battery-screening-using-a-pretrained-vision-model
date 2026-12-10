@@ -857,6 +857,7 @@ def extract_samples_for_cell(
     min_points: int,
     overwrite: bool,
     debug: bool,
+    skip_plots: bool = False,
 ) -> List[Dict[str, Any]]:
     """Extract samples for one cell (last_only or all_cycles).
 
@@ -1036,14 +1037,15 @@ def extract_samples_for_cell(
         write_json(meta_path, meta)
 
         title_prefix = f"{dataset_name_raw} | {cell_files.cell_id} | cyc {int(cycle_index)} | {mode}"
-        plot_charge_discharge(curve, out_charge_png=charge_png, out_discharge_png=discharge_png, title_prefix=title_prefix)
+        if not skip_plots:
+            plot_charge_discharge(curve, out_charge_png=charge_png, out_discharge_png=discharge_png, title_prefix=title_prefix)
 
-        # Also write standard names for convenience
-        try:
-            shutil.copyfile(charge_png, charge_png_std)
-            shutil.copyfile(discharge_png, discharge_png_std)
-        except Exception:
-            LOGGER.debug("Failed to write standard PNG copies for %s", sample_id, exc_info=True)
+            # Also write standard names for convenience
+            try:
+                shutil.copyfile(charge_png, charge_png_std)
+                shutil.copyfile(discharge_png, discharge_png_std)
+            except Exception:
+                LOGGER.debug("Failed to write standard PNG copies for %s", sample_id, exc_info=True)
 
         index_rows.append(
             {
@@ -1061,10 +1063,10 @@ def extract_samples_for_cell(
                 "sample_dir": sample_dir,
                 "curve_path": curve_path,
                 "meta_path": meta_path,
-                "charge_png": charge_png,
-                "discharge_png": discharge_png,
-                "charge_png_std": charge_png_std,
-                "discharge_png_std": discharge_png_std,
+                "charge_png": "" if skip_plots else charge_png,
+                "discharge_png": "" if skip_plots else discharge_png,
+                "charge_png_std": "" if skip_plots else charge_png_std,
+                "discharge_png_std": "" if skip_plots else discharge_png_std,
                 "status": "ok",
                 "is_complete": True,
                 "completeness_reason": "ok",
@@ -1128,6 +1130,7 @@ def run_dataset(
     overwrite: bool,
     max_cells: Optional[int],
     debug: bool,
+    skip_plots: bool = False,
 ) -> None:
     """Run one dataset folder under <root_dir>/Battery_Archive/<dataset_folder_name>."""
 
@@ -1162,6 +1165,7 @@ def run_dataset(
                 min_points=min_points,
                 overwrite=overwrite,
                 debug=debug,
+                skip_plots=skip_plots,
             )
             index_rows.extend(rows)
         except Exception as e:
@@ -1254,6 +1258,7 @@ def run_single_dataset_cli(dataset_folder_name: str) -> None:
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--max_cells", type=int, default=None)
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--skip_plots", action="store_true", help="Audit mode: save curves and index without rendering PNGs")
 
     args = parser.parse_args()
     setup_logging(args.debug)
@@ -1267,4 +1272,5 @@ def run_single_dataset_cli(dataset_folder_name: str) -> None:
         overwrite=bool(args.overwrite),
         max_cells=args.max_cells,
         debug=args.debug,
+        skip_plots=bool(args.skip_plots),
     )

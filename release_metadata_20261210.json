@@ -1,0 +1,39 @@
+{
+  "status": "published",
+  "manuscript_title": "Automated screening of large-scale retired batteries without manual labeling via a pretrained vision model beyond the battery domain",
+  "manuscript_journal": "Energy & Environmental Science",
+  "manuscript_status": "accepted 2026-12-09; article DOI, volume, issue, and pages pending",
+  "github_repository": "https://github.com/TianHaoxiang/Automated-battery-screening-using-a-pretrained-vision-model",
+  "original_zenodo_record": "https://zenodo.org/records/20054162",
+  "original_zenodo_version_doi": "10.5281/zenodo.20054162",
+  "original_complete_dataset_archive_sha256": "bb46f5ee232b0d9a36e2f8dc513bfd548b13f59bc9db9f1163ac9bd8843e40a8",
+  "original_manuscript_source_cohort": {
+    "datasets": 7,
+    "cells": 138,
+    "recorded_cycles": 314457
+  },
+  "curated_derivative": {
+    "path": "Data/Raw_Data/Battery_Archive/",
+    "cells": 121,
+    "csv_files": 242,
+    "retained_cycle_ids": 20225,
+    "selection_manifest": "data/soh_classification_results_portable.csv",
+    "selection_manifest_sha256": "5da5e5a50af2bef00dd63d019c2644db33335c7f3709c2e5cedd0efe0f3d786a"
+  },
+  "processed_samples": {
+    "path": "Data/Data_Process_Output/features/",
+    "count": 20225,
+    "class_counts": {
+      "A": 12381,
+      "B": 4502,
+      "C": 3342
+    },
+    "curves_regenerated_and_byte_identical": 20225,
+    "png_and_amotf_assets_copied_from_historical_local_outputs": 80900
+  },
+  "audit": "Audit.tar.gz; docs/RAW_DATA_RECONCILIATION.md",
+  "model_output": "absent; official DINOv3 pretrained checkpoint unavailable during this release",
+  "publication": "Curated Zenodo version 25044480 published; GitHub release branch submitted without changing main.",
+  "curated_zenodo_record": "https://zenodo.org/records/25044480",
+  "curated_zenodo_version_doi": "10.5281/zenodo.25044480"
+}

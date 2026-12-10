@@ -27,6 +27,10 @@ data/*
 !data/soh_classification_results_portable.csv
 !data/stability_fold1_split_indices.json
 outputs/
+Data/
+Data_Process_Output/
+Model_Output/
+Raw_Data/
 
 # Release staging (local tarballs / manifests)
 release_staging/

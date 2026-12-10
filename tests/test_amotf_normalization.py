@@ -11,9 +11,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 TRAIN_SCRIPTS = (
-    ROOT / "train" / "soh_dino_amotf_npz_soc_horizontal.py",
-    ROOT / "train" / "soh_dino_amotf_npz_horiz_train_core.py",
-    ROOT / "train" / "soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py",
+    ROOT / "Model_Codes" / "soh_dino_amotf_npz_soc_horizontal.py",
+    ROOT / "Model_Codes" / "soh_dino_amotf_npz_horiz_train_core.py",
+    ROOT / "Model_Codes" / "soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py",
 )
 
 
