@@ -14,7 +14,7 @@ This repository supports preliminary **capacity-based state-of-health (SOH) clas
 
 “Label-free” describes deployment without additional manual reading or labeling of a battery's historical information. Supervised SOH labels are used for model training and evaluation. The model does not shorten the physical time required to obtain a charge–discharge cycle. Its output supports preliminary screening; reuse, repurposing, and recycling decisions also require safety and application-specific assessment. A **cycle** is the input and prediction unit, while a **cell** is the grouping unit required for leakage-free evaluation.
 
-The manuscript reports five-fold cross-validation accuracy **0.9626**, macro-F1 **0.9462**, and AUC **0.9931**. A [local re-evaluation of five historical fine-tuned checkpoints](docs/MODEL_TRAINING_VALIDATION.md) matched these rounded numbers, but the saved folds shared cell IDs across training and test and used inputs different from this curated release. The [consistency audit](docs/CONSISTENCY_AUDIT.md) explains why this is not verification of the manuscript's cell-disjoint protocol.
+The manuscript reports five-fold cross-validation accuracy **0.9626**, macro-F1 **0.9462**, and AUC **0.9931**. A [local re-evaluation of five historical fine-tuned checkpoints](docs/MODEL_TRAINING_VALIDATION.md) matched these rounded numbers, but the saved folds shared cell IDs across training and test and used inputs different from this curated release. New [cell-disjoint five-fold files](docs/CELL_DISJOINT_RERUN.md) cover all 20,225 cycles and 121 cells; they are a new experiment partition, not evidence that the historical manuscript metrics came from cell-disjoint evaluation.
 
 ## 2. Repository Structure
 
@@ -24,11 +24,13 @@ This is the structure of **Git-tracked files**, with related files abbreviated; 
 .
 ├── README.md, environment.yml, requirements.txt, .gitignore
 ├── run_battery_soh_dino.py                 # root command dispatcher
+├── run_cell_disjoint_5fold.sh              # cell-grouped training launcher
 ├── stability_fold1_50epochs.sh             # engineering single-fold launcher
 ├── release_metadata_20261210.json          # curated release metadata
 ├── data/
 │   ├── soh_classification_results_portable.csv
-│   └── stability_fold1_split_indices.json
+│   ├── stability_fold1_split_indices.json  # historical overlapping split
+│   └── cell_disjoint_5fold/                # five new cell-disjoint splits and manifest
 ├── Data_Process_Codes/                     # source extraction and data-quality screening
 │   ├── battery_archive_feature_lib.py
 │   ├── extract_Battery_Archive_feature.py
@@ -37,10 +39,12 @@ This is the structure of **Git-tracked files**, with related files abbreviated; 
 │   └── export_batteryarchive_all_cells.py, extract_fm_lists.py, _bootstrap.py
 ├── Model_Codes/                            # AMOTF construction and training CLIs
 │   ├── soh_dino_amotf_npz_soc_horizontal.py
+│   ├── create_cell_disjoint_splits.py
 │   ├── soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py
 │   └── soh_dino_amotf_npz_horiz_train_core.py
 ├── tools/                                   # release checks, sample comparison, cycle cleanup
 │   ├── check_release_inputs.py
+│   ├── check_cell_disjoint_splits.py
 │   ├── reconcile_samples.py, compare_curves.py
 │   └── build_curated_raw_data.py, attach_historical_model_inputs.py
 ├── tests/test_amotf_normalization.py
@@ -75,7 +79,7 @@ A typical generated run contains `<runs_root>/<run_name>/<input_mode>/metadata.j
 | `Model_Codes/soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py` | Progressive dataset-combination experiments | Final labels and encoded samples → sweep runs and aggregates |
 | `Model_Codes/soh_dino_amotf_npz_horiz_train_core.py` | Lower-level training and comparison implementation | Encoded cycle samples → training artifacts |
 | `run_battery_soh_dino.py` | Dispatches commands from the repository root to the above scripts | CLI options → underlying script; it is not a separate method |
-| `data/` | Ordered, lightweight labels and an archived fixed split | 20,225 cycle rows; indices into that exact row order |
+| `data/` | Ordered labels, an archived fixed split, and new cell-disjoint five-fold splits | 20,225 cycle rows; indices into that exact row order |
 | `docs/` | Terminology, data placement, Zenodo release, and consistency findings | Release documentation |
 
 Historical identifiers such as `CMAOTN` in archived paths are retained for compatibility; the manuscript's method name is **AMOTF**. `AMOTF v2` denotes a former dense-field implementation in Git history, while the current code uses sparse AMOTF construction. The loader's `log1p_minmax` transformation of AMOTF NPZ channels occurs **after** signal normalization and encoding. See the [terminology map](docs/TERMINOLOGY.md).
@@ -128,23 +132,24 @@ python -m pip install -r requirements.txt
 1. Clone the [GitHub repository](https://github.com/TianHaoxiang/Automated-battery-screening-using-a-pretrained-vision-model) and install the environment above.
 2. Download the curated [Zenodo version 25044480](https://zenodo.org/records/25044480) archives. Join its 18 `Data_Process_Output.tar.gz.part-*` files in filename order as directed by `README_RELEASE.md`, verify the joined SHA-256, and extract it alongside `Raw_Data.tar.gz` into one working-data root. Set `BATTERY_SOH_DINO_DATA_ROOT` to that **absolute parent working-data directory**. The old mount mapping remains a fallback when this variable is unset.
 3. If working from source cycling records, run `extract_features`, `screen_physics`, and `classify_soh` in that order. The source-specific wrappers call shared routines in `Data_Process_Codes/`. The physical screen writes accepted-cycle reports; the SOH script integrates discharge capacity and assigns classes using cell metadata. The final 20,225-row table is a documented subset of that broader output; the curated release uses it as an explicit cycle inclusion manifest and reproduces all rows exactly. See the [row-level reconciliation](docs/RAW_DATA_RECONCILIATION.md).
-4. Run `python tools/check_release_inputs.py` to check the 20,225 label-relative directories, paired AMOTF files, SOH labels, and bundled split. Missing sample paths must be resolved before the build or training commands.
+4. Run `python tools/check_release_inputs.py` to check the 20,225 label-relative directories, paired AMOTF files, and SOH labels. Run `python tools/check_cell_disjoint_splits.py` to verify all five new folds, including cell exclusivity and exact test coverage.
 5. Build AMOTF with `build_amotf`, then train with `train`. `run_all` combines AMOTF construction with its documented comparison route. `dataset_build_amotf` and `dataset_sweep` support progressive dataset-combination experiments. `make_portable_labels` converts an existing ordered labels file; it does not create SOH ground truth.
-6. Review each run's manifest, split indices, dropped-record counts, metrics, and checkpoints. The [audit](docs/CONSISTENCY_AUDIT.md) explains why the public CLI and split are **not yet a verified one-command reproduction** of the manuscript's cell-disjoint five-fold results.
+6. Review each run's manifest, split indices, dropped-record counts, metrics, and checkpoints. The [audit](docs/CONSISTENCY_AUDIT.md) explains why the historical results do not verify the manuscript's cell-disjoint five-fold protocol.
 
 ```bash
 export BATTERY_SOH_DINO_DATA_ROOT="$(pwd)/working_data"
 python run_battery_soh_dino.py --help
 python run_battery_soh_dino.py print_defaults
 python tools/check_release_inputs.py
+python tools/check_cell_disjoint_splits.py
 python run_battery_soh_dino.py --dry_run extract_dataset --dataset CALCE
 python run_battery_soh_dino.py --dry_run screen_physics --export_csv
 python run_battery_soh_dino.py --dry_run classify_soh --no_copy
 python run_battery_soh_dino.py --dry_run build_amotf --labels_csv data/soh_classification_results_portable.csv
-python run_battery_soh_dino.py --dry_run train --labels_csv data/soh_classification_results_portable.csv --runs_root "$BATTERY_SOH_DINO_DATA_ROOT/Data/Model_Output" --epochs 50
+python run_battery_soh_dino.py --dry_run train --labels_csv data/soh_classification_results_portable.csv --runs_root "$BATTERY_SOH_DINO_DATA_ROOT/Data/Model_Output" --split_indices_json data/cell_disjoint_5fold/fold_0/split_indices.json --epochs 50
 ```
 
-Remove `--dry_run` only after the data check passes and you have reviewed the command. The launcher passes options through to the lower-level scripts. The `stability_fold1 --quick_judge` path is an **engineering smoke test**; its bundled split is not cell-disjoint. The fixed 50-epoch single-fold path, full five-fold evaluation, progressive dataset sweep, representation/backbone comparisons, and external validation have different data and split requirements. Public artifacts do not establish a complete one-command route for all manuscript experiments. A local engineering probe loaded all 20,225 curated AMOTF inputs but stopped before training because the authorized original DINOv3 ConvNeXt-Tiny checkpoint was unavailable. Separately, saved local fine-tuned checkpoints were re-evaluated on their historical `dense_field_m5` inputs; see [training validation](docs/MODEL_TRAINING_VALIDATION.md) and [detailed workflow](docs/REPRODUCIBILITY.md).
+Remove `--dry_run` only after the data check passes and you have reviewed the command. The launcher passes options through to the lower-level scripts. For all five new folds, set `DINO_MODEL_DIR` to a local pretrained DINOv3 ConvNeXt-Tiny model directory and `RUNS_ROOT` to the output directory, then run `bash run_cell_disjoint_5fold.sh`. The training CLI rejects cell overlap by default when labels contain `matched_cell_id`; `--allow_cell_overlap` is reserved for explicit historical diagnostics. The archived `stability_fold1` split still overlaps cells. The newly generated folds closely match the manuscript's 7:1:2 row ratio, but do not establish that the historical reported metrics used these folds. The [new-run record](docs/CELL_DISJOINT_RERUN.md) identifies the pretrained weight source and checks, while [training validation](docs/MODEL_TRAINING_VALIDATION.md) records the historical checkpoint recheck.
 
 For the reported AMOTF method, Supplementary Table S4 specifies **m = 5**, **τ = 1**, **K = {1, 2, 4, 8}**, 2,000 points per phase, 120 ordinal states, a 120 × 120 transition matrix, and a 120 × 120 × 8 tensor per phase. Voltage uses min–max scaling to [0, 1]; current is divided by its maximum absolute value; transition weighting is **1 + EMD**. Charge and discharge are encoded separately, projected to a 224 × 224 × 3 backbone input, and fused by feature concatenation. Supplementary Table S6 reports AdamW, learning rate 5e-4, weight decay 1e-4, batch size 24, 50 epochs, seed 42, and a 0.1 backbone learning-rate multiplier. The paper does not explicitly archive whether optional class weighting was enabled.
 

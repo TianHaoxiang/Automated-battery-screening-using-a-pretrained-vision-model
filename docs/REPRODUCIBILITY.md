@@ -1,6 +1,6 @@
 # Data placement and reproducibility workflow
 
-This document describes the **public commands and their verification limits**. It does not imply that the manuscript's cell-disjoint five-fold results have been regenerated. The current public fixed split and default cross-validation differ from the clean manuscript; see [the audit](CONSISTENCY_AUDIT.md).
+This document describes the **public commands and their verification limits**. It does not imply that the manuscript's reported five-fold results have been regenerated. The historical fixed split differs from the clean manuscript; new verified cell-disjoint folds are documented in [the rerun record](CELL_DISJOINT_RERUN.md).
 
 ## 1. Set up the code and environment
 
@@ -34,7 +34,7 @@ python tools/check_release_inputs.py
 python tools/check_release_inputs.py --skip-paths
 ```
 
-The checker validates SOH labels, sample IDs, fixed-split row coverage, shared cell IDs, and the presence of every label-relative sample directory. It reports paired AMOTF NPZ availability; `--require-npz` enforces it after construction. `--require-cell-disjoint` treats the known archived split overlap as a failure. The bundled split is indexed by **the current CSV row order**; sorting or filtering the CSV without regenerating and validating the split invalidates it.
+The checker validates SOH labels, sample IDs, historical fixed-split row coverage, shared cell IDs, and the presence of every label-relative sample directory. It reports paired AMOTF NPZ availability; `--require-npz` enforces it after construction. `--require-cell-disjoint` treats the known archived split overlap as a failure. Run `python tools/check_cell_disjoint_splits.py` to verify the new five-fold files, including their CSV checksum and exactly-once test coverage. All split files are indexed by **the current CSV row order**; sorting or filtering the CSV without regenerating them invalidates them.
 
 ## 3. Data-quality screening and sample construction
 
@@ -58,6 +58,7 @@ python run_battery_soh_dino.py --dry_run build_amotf --labels_csv data/soh_class
 python run_battery_soh_dino.py --dry_run train \
   --labels_csv data/soh_classification_results_portable.csv \
   --runs_root "$BATTERY_SOH_DINO_DATA_ROOT/Data/Model_Output" \
+  --split_indices_json data/cell_disjoint_5fold/fold_0/split_indices.json \
   --input_mode amotf_npz --finetune_backbone \
   --epochs 50 --batch_size 24 --lr 5e-4 --weight_decay 1e-4 \
   --backbone_lr_mult 0.1 --seed 42
@@ -65,7 +66,7 @@ python run_battery_soh_dino.py --dry_run train \
 
 `run_all` performs AMOTF construction and its AMOTF/PNG comparison route. `dataset_build_amotf` and `dataset_sweep` are separate progressive dataset-combination experiments. `--quick_judge` on `stability_fold1` is a first-batch/checkpoint engineering probe. A full `stability_fold1 --epochs 50` uses the bundled fixed split; the split is **64:16:20 by rows with overlapping cells**, so it is not the manuscript's 7:1:2 cell-disjoint fold. The stability launcher also enables class weighting, which Supplementary Table S6 did not explicitly archive as the main-run setting. Do not treat either stability command as a validated manuscript reproduction.
 
-The main CLI defaults to 10 epochs, so `--epochs 50` must be explicit for a manuscript-length run. Its five-fold default is cycle-level stratified and uses `val_ratio=0.2`, yielding about 64:16:20; the paper's cell-grouped 7:1:2 protocol needs verified split files and scientific approval before a reproduction claim. The current code can read a `--split_indices_json` file, but an author-verified cell-disjoint file must first be created and reconciled with the exact labels order. No split definition is modified here.
+The main CLI defaults to 10 epochs, so `--epochs 50` must be explicit for a manuscript-length run. Its legacy automatic five-fold branch is cycle-level stratified and uses `val_ratio=0.2`, yielding about 64:16:20; it is now blocked by default when `matched_cell_id` exists. Use the new `data/cell_disjoint_5fold/fold_*/split_indices.json` files or run `bash run_cell_disjoint_5fold.sh` with `DINO_MODEL_DIR` and `RUNS_ROOT` set. Those files were checked against the exact ordered labels CSV and approach 7:1:2 by rows. They are a newly generated experimental partition; they cannot prove that the manuscript's historical metrics used the same folds. See [the rerun record](CELL_DISJOINT_RERUN.md).
 
 ## 5. Verify outputs and scope
 

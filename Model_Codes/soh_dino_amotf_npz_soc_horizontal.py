@@ -1179,7 +1179,14 @@ def load_label_rows(labels_csv: str) -> List[Dict[str, Any]]:
         lab = str(r.get("assigned_class", "")).strip()
         if not op or not lab:
             continue
-        out.append({"sample_id": str(r.get("sample_id", "")).strip(), "original_path": op, "assigned_class": lab})
+        cell_raw = r.get("matched_cell_id", "")
+        cell_id = "" if cell_raw is None or (isinstance(cell_raw, float) and np.isnan(cell_raw)) else str(cell_raw).strip()
+        out.append({
+            "sample_id": str(r.get("sample_id", "")).strip(),
+            "original_path": op,
+            "matched_cell_id": cell_id,
+            "assigned_class": lab,
+        })
     return out
 
 
@@ -1408,6 +1415,7 @@ def build_amotf_images_from_csv(
 @dataclass
 class SampleRecord:
     sample_id: str
+    matched_cell_id: str
     original_path: str
     dataset_name: str
     assigned_class: str
@@ -1451,6 +1459,7 @@ def _load_records(
         out.append(
             SampleRecord(
                 sample_id=sid,
+                matched_cell_id=str(r.get("matched_cell_id", "")).strip(),
                 original_path=op,
                 dataset_name=ds,
                 assigned_class=lab,
@@ -2289,6 +2298,7 @@ def train_dino_soh_classifier(
     hf_model_id: str,
     hf_local_only: bool,
     group_by_sample_id: bool = False,
+    allow_cell_overlap: bool = False,
     use_class_weights: bool = False,
     quick_judge: bool = False,
     quick_judge_train_batches: int = 1,
@@ -2383,6 +2393,19 @@ def train_dino_soh_classifier(
     if len(records) < 20:
         LOGGER.error("Too few usable samples after filtering: %d", len(records))
         LOGGER.error("Dropped summary: %s", dropped)
+        return 2
+
+    has_cell_ids = any(rr.matched_cell_id for rr in records)
+    if has_cell_ids and not all(rr.matched_cell_id for rr in records):
+        LOGGER.error("Some records have no matched_cell_id; cell-disjoint validation is impossible")
+        return 2
+    if has_cell_ids and not split_indices_json and not allow_cell_overlap:
+        LOGGER.error(
+            "The default cycle-level k-fold split shares cells across subsets. "
+            "Generate cell-disjoint indices with Model_Codes/create_cell_disjoint_splits.py "
+            "and pass each fold via --split_indices_json. "
+            "Use --allow_cell_overlap only to reproduce an explicitly historical cycle-level run."
+        )
         return 2
 
     LOGGER.info("input_mode=%s samples=%d", input_mode, len(records))
@@ -2619,6 +2642,20 @@ def train_dino_soh_classifier(
         if not os.path.exists(split_indices_json):
             LOGGER.error("split_indices_json not found: %s", split_indices_json)
             return 2
+        split_manifest = Path(split_indices_json).parent.parent / "manifest.json"
+        if split_manifest.is_file():
+            with open(split_manifest, "r", encoding="utf-8") as f:
+                expected_sha256 = str(json.load(f).get("labels_sha256", ""))
+            if expected_sha256:
+                with open(labels_csv, "rb") as f:
+                    actual_sha256 = hashlib.sha256(f.read()).hexdigest()
+                if actual_sha256 != expected_sha256:
+                    LOGGER.error(
+                        "Cell-disjoint split labels SHA-256 mismatch: expected=%s actual=%s",
+                        expected_sha256,
+                        actual_sha256,
+                    )
+                    return 2
         with open(split_indices_json, "r", encoding="utf-8") as f:
             d = json.load(f)
         try:
@@ -2746,6 +2783,19 @@ def train_dino_soh_classifier(
             tr_sub, va_sub = next(sss.split(np.zeros(len(trainval_idx)), joint_keys[trainval_idx]))
             tr_idx = trainval_idx[tr_sub]
             va_idx = trainval_idx[va_sub]
+
+        split_indices = [tr_idx.tolist(), va_idx.tolist(), test_idx.tolist()]
+        combined_indices = [index for subset in split_indices for index in subset]
+        if len(combined_indices) != len(records) or set(combined_indices) != set(range(len(records))):
+            LOGGER.error("fold=%d split indices do not cover every retained record exactly once", int(fold_id))
+            return 2
+        if has_cell_ids:
+            cell_sets = [{records[index].matched_cell_id for index in subset} for subset in split_indices]
+            overlaps = [len(cell_sets[i] & cell_sets[j]) for i, j in ((0, 1), (0, 2), (1, 2))]
+            LOGGER.info("fold=%d cell_counts=%s cell_overlap_train_val_test=%s", int(fold_id), [len(s) for s in cell_sets], overlaps)
+            if any(overlaps) and not allow_cell_overlap:
+                LOGGER.error("fold=%d cell IDs overlap across train, validation, or test", int(fold_id))
+                return 2
 
         fold_dir = run_dir / f"fold_{fold_id}"
         _ensure_dir(fold_dir)
@@ -3585,6 +3635,7 @@ def main() -> int:
     ap_train.add_argument("--max_points", type=int, default=2000)
     ap_train.add_argument("--kfold", type=int, default=5)
     ap_train.add_argument("--split_indices_json", type=str, default="")
+    ap_train.add_argument("--allow_cell_overlap", action="store_true", help="Only for reproducing historical cycle-level splits")
     ap_train.add_argument("--exclude_samples_txt", type=str, default="")
     ap_train.add_argument("--seed", type=int, default=42)
     ap_train.add_argument("--img_size", type=int, default=224)
@@ -3647,6 +3698,7 @@ def main() -> int:
     ap_all.add_argument("--num_workers_build", type=int, default=0)
     ap_all.add_argument("--kfold", type=int, default=5)
     ap_all.add_argument("--split_indices_json", type=str, default="")
+    ap_all.add_argument("--allow_cell_overlap", action="store_true", help="Only for reproducing historical cycle-level splits")
     ap_all.add_argument("--exclude_samples_txt", type=str, default="")
     ap_all.add_argument("--seed", type=int, default=42)
     ap_all.add_argument("--img_size", type=int, default=224)
@@ -3761,6 +3813,7 @@ def main() -> int:
             max_points=int(args.max_points),
             kfold=int(args.kfold),
             split_indices_json=str(getattr(args, "split_indices_json", "")),
+            allow_cell_overlap=bool(getattr(args, "allow_cell_overlap", False)),
             exclude_samples_txt=str(getattr(args, "exclude_samples_txt", "")),
             seed=int(args.seed),
             img_size=int(args.img_size),
@@ -3809,6 +3862,7 @@ def main() -> int:
             max_points=int(args.max_points),
             kfold=int(args.kfold),
             split_indices_json=str(getattr(args, "split_indices_json", "")),
+            allow_cell_overlap=bool(getattr(args, "allow_cell_overlap", False)),
             exclude_samples_txt=str(getattr(args, "exclude_samples_txt", "")),
             seed=int(args.seed),
             img_size=int(args.img_size),

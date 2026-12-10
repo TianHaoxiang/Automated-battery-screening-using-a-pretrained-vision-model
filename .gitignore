@@ -26,6 +26,8 @@ env/
 data/*
 !data/soh_classification_results_portable.csv
 !data/stability_fold1_split_indices.json
+!data/cell_disjoint_5fold/
+!data/cell_disjoint_5fold/**
 outputs/
 Data/
 Data_Process_Output/
