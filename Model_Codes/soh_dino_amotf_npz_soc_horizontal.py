@@ -3529,6 +3529,7 @@ def _write_labels_subset(in_labels_csv: str, original_paths_keep: set, out_csv: 
                 {
                     "sample_id": str(r.get("sample_id", "")).strip(),
                     "original_path": _to_portable_original_path(str(r.get("original_path", "")).strip() or op),
+                    "matched_cell_id": str(r.get("matched_cell_id", "")).strip(),
                     "assigned_class": str(r.get("assigned_class", "")).strip(),
                 }
             )
