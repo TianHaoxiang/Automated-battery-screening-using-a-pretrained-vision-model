@@ -12,7 +12,7 @@ The original [Zenodo version 20054162](https://zenodo.org/records/20054162) and 
 | `curated_reproduction/` and `curated_curve_comparison/` | Row-by-row label comparisons and 20,225 curve-byte comparisons. |
 | `model_input_provenance/` | SHA-256 and source for each of 80,900 historical PNG/NPZ assets copied onto matching regenerated curves. |
 | `backups/` | Original archive backup, kept outside the upload packages. |
-| `release_archives/` | `Raw_Data.tar.gz`, `Data_Process_Output.tar.gz`, `Audit.tar.gz`, `Code.tar.gz`, README, and SHA-256 manifest. There is no `Model_Output/` because no model run was generated. |
+| `release_archives/` | `Raw_Data.tar.gz`, 18 `Data_Process_Output.tar.gz.part-*` volumes that reassemble byte for byte into the verified data archive, `Audit.tar.gz`, `Code.tar.gz`, README, and SHA-256 manifest. There is no `Model_Output/` because no model run was generated. |
 
 The [reconciliation report](RAW_DATA_RECONCILIATION.md) gives sample differences, exact deletion counts, and reproduction evidence. The GitHub [change summary](CHANGE_SUMMARY.md) lists code and documentation changes.
 
