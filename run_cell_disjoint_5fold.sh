@@ -30,5 +30,5 @@ for fold in 0 1 2 3 4; do
     --finetune_backbone --backbone_lr_mult 0.1 \
     --epochs 50 --batch_size 24 --lr 5e-4 --weight_decay 1e-4 \
     --seed 42 --num_workers 4 --npz_cache_mode none \
-    --save_last_mode final_only
+    --save_last_mode "${SAVE_LAST_MODE:-every_epoch}"
 done

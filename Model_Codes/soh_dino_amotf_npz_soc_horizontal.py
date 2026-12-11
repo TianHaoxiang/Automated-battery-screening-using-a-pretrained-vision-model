@@ -286,6 +286,31 @@ def _save_torch_checkpoint_atomic(path: Path, payload: Dict[str, Any]) -> None:
     os.replace(tmp_path, path)
 
 
+def _capture_training_rng_state(torch_mod: Any, train_loader: Any) -> Dict[str, Any]:
+    state: Dict[str, Any] = {
+        "python": random.getstate(),
+        "numpy": np.random.get_state(),
+        "torch_cpu": torch_mod.get_rng_state(),
+    }
+    if torch_mod.cuda.is_available():
+        state["torch_cuda"] = torch_mod.cuda.get_rng_state_all()
+    generator = getattr(train_loader, "generator", None)
+    if generator is not None:
+        state["train_loader_generator"] = generator.get_state()
+    return state
+
+
+def _restore_training_rng_state(torch_mod: Any, train_loader: Any, state: Dict[str, Any]) -> None:
+    random.setstate(state["python"])
+    np.random.set_state(state["numpy"])
+    torch_mod.set_rng_state(state["torch_cpu"])
+    if torch_mod.cuda.is_available() and "torch_cuda" in state:
+        torch_mod.cuda.set_rng_state_all(state["torch_cuda"])
+    generator = getattr(train_loader, "generator", None)
+    if generator is not None and "train_loader_generator" in state:
+        generator.set_state(state["train_loader_generator"])
+
+
 # ----------------------------
 # Public APIs (to be filled)
 # ----------------------------
@@ -2297,6 +2322,7 @@ def train_dino_soh_classifier(
     allow_fallback_backbone: bool,
     hf_model_id: str,
     hf_local_only: bool,
+    grad_clip_norm: float = 0.0,
     group_by_sample_id: bool = False,
     allow_cell_overlap: bool = False,
     use_class_weights: bool = False,
@@ -2561,9 +2587,11 @@ def train_dino_soh_classifier(
                 "seed": int(seed),
                 "img_size": int(img_size),
                 "batch_size": int(batch_size),
+                "num_workers": int(num_workers),
                 "epochs": int(epochs),
                 "lr": float(lr),
                 "weight_decay": float(weight_decay),
+                "grad_clip_norm": float(grad_clip_norm),
                 "lr_scheduler": str(lr_scheduler),
                 "lr_warmup_ratio": float(lr_warmup_ratio),
                 "lr_min": float(lr_min),
@@ -2575,6 +2603,9 @@ def train_dino_soh_classifier(
                 "metric_for_best": metric_for_best,
                 "confidence_gap_threshold": float(confidence_gap_threshold),
                 "finetune_backbone": bool(finetune_backbone_effective),
+                "use_class_weights": bool(use_class_weights),
+                "hf_model_id": str(hf_model_id),
+                "hf_local_only": bool(hf_local_only),
                 "chan_proj": str(chan_proj),
                 "chan_hidden": int(chan_hidden),
                 "chan_norm": str(chan_norm),
@@ -3044,6 +3075,46 @@ def train_dino_soh_classifier(
             crit = nn.CrossEntropyLoss()
         LOGGER.info("fold=%d stage=criterion_ready use_class_weights=%s", int(fold_id), bool(use_class_weights))
 
+        checkpoint_config = {
+            "labels_sha256": hashlib.sha256(Path(labels_csv).read_bytes()).hexdigest(),
+            "split_sha256": hashlib.sha256(Path(split_indices_json).read_bytes()).hexdigest() if split_indices_json else "",
+            "exclude_samples_sha256": hashlib.sha256(Path(exclude_samples_txt).read_bytes()).hexdigest() if exclude_samples_txt and Path(exclude_samples_txt).is_file() else "",
+            "input_mode": input_mode,
+            "max_points": int(max_points),
+            "seed": int(seed),
+            "img_size": int(img_size),
+            "batch_size": int(batch_size),
+            "num_workers": int(num_workers),
+            "epochs": int(epochs),
+            "lr": float(lr),
+            "weight_decay": float(weight_decay),
+            "grad_clip_norm": float(grad_clip_norm),
+            "lr_scheduler": sched_name,
+            "lr_warmup_ratio": float(lr_warmup_ratio),
+            "lr_min": float(lr_min),
+            "backbone_lr_mult": float(backbone_lr_mult),
+            "fusion": fusion,
+            "metric_for_best": metric_for_best,
+            "val_ratio": float(val_ratio),
+            "finetune_backbone": bool(finetune_backbone_effective),
+            "use_class_weights": bool(use_class_weights),
+            "use_lora": bool(use_lora),
+            "lora_backend": str(lora_backend),
+            "lora_r": int(lora_r),
+            "lora_alpha": float(lora_alpha),
+            "lora_dropout": float(lora_dropout),
+            "lora_targets": str(lora_targets),
+            "chan_proj": str(chan_proj),
+            "chan_hidden": int(chan_hidden),
+            "chan_norm": str(chan_norm),
+            "chan_dropout": float(chan_dropout),
+            "npz_norm": str(npz_norm),
+            "npz_global_max_log": float(npz_global_max_log),
+            "hf_model_id": str(hf_model_id),
+            "hf_local_only": bool(hf_local_only),
+        }
+        config_fingerprint = hashlib.sha256(json.dumps(checkpoint_config, sort_keys=True).encode("utf-8")).hexdigest()
+
         best_score = -1e9
         best_epoch = -1
         start_epoch = 0
@@ -3063,6 +3134,12 @@ def train_dino_soh_classifier(
                 LOGGER.exception("fold=%d stage=resume_load_failed path=%s", int(fold_id), str(last_pt_path))
                 resume_payload = None
             if isinstance(resume_payload, dict):
+                saved_fingerprint = str(resume_payload.get("config_fingerprint", ""))
+                if saved_fingerprint and saved_fingerprint != config_fingerprint:
+                    LOGGER.error("fold=%d stage=resume_config_mismatch saved=%s current=%s", int(fold_id), saved_fingerprint, config_fingerprint)
+                    return 2
+                if not saved_fingerprint:
+                    LOGGER.warning("fold=%d stage=resume_legacy_checkpoint_without_config_fingerprint", int(fold_id))
                 ckpt_epoch = int(resume_payload.get("epoch", -1))
                 ckpt_input_channels = int(resume_payload.get("input_channels", ds_in_ch))
                 ckpt_target_epochs = int(resume_payload.get("epochs", epochs))
@@ -3088,6 +3165,9 @@ def train_dino_soh_classifier(
                         opt.load_state_dict(resume_payload["optimizer"])
                         if sched is not None and resume_payload.get("scheduler") is not None:
                             sched.load_state_dict(resume_payload["scheduler"])
+                        rng_state = resume_payload.get("rng_state")
+                        if isinstance(rng_state, dict):
+                            _restore_training_rng_state(torch, train_loader, rng_state)
                         best_score = float(resume_payload.get("best_score", -1e9))
                         best_epoch = int(resume_payload.get("best_epoch", -1))
                         start_epoch = max(0, int(ckpt_epoch) + 1)
@@ -3266,6 +3346,8 @@ def train_dino_soh_classifier(
                 logits = model((xc, xd))
                 loss = crit(logits, yy)
                 loss.backward()
+                if float(grad_clip_norm) > 0:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=float(grad_clip_norm))
                 opt.step()
                 if sched is not None and bool(sched_step_per_batch):
                     sched.step()
@@ -3350,6 +3432,8 @@ def train_dino_soh_classifier(
                         "best_epoch": int(best_epoch),
                         "best_score": float(best_score),
                         "input_channels": int(ds_in_ch),
+                        "rng_state": _capture_training_rng_state(torch, train_loader),
+                        "config_fingerprint": config_fingerprint,
                     },
                 )
 
@@ -3365,6 +3449,8 @@ def train_dino_soh_classifier(
                     "best_epoch": int(best_epoch),
                     "best_score": float(best_score),
                     "input_channels": int(ds_in_ch),
+                    "rng_state": _capture_training_rng_state(torch, train_loader),
+                    "config_fingerprint": config_fingerprint,
                 },
             )
 
@@ -3644,6 +3730,7 @@ def main() -> int:
     ap_train.add_argument("--epoch", "--epochs", dest="epochs", type=int, default=10)
     ap_train.add_argument("--lr", type=float, default=5e-4)
     ap_train.add_argument("--weight_decay", type=float, default=1e-4)
+    ap_train.add_argument("--grad_clip_norm", type=float, default=0.0)
     ap_train.add_argument("--lr_scheduler", choices=["none", "cosine", "cosine_warmup", "onecycle", "plateau"], default="none")
     ap_train.add_argument("--lr_warmup_ratio", type=float, default=0.0)
     ap_train.add_argument("--lr_min", type=float, default=0.0)
@@ -3685,6 +3772,7 @@ def main() -> int:
     ap_train.add_argument("--best_checkpoint_mode", choices=["immediate", "final_only"], default="immediate")
     ap_train.add_argument("--artifact_mode", choices=["full", "minimal"], default="full")
     ap_train.add_argument("--stability_mode", action="store_true")
+    ap_train.add_argument("--log_interval_batches", type=int, default=0)
 
     ap_all = sub.add_parser("run_all", help="Build AMOTF then train AMOTF and PNG baseline under one run dir")
     ap_all.add_argument("--labels_csv", type=str, default=_default_labels_csv())
@@ -3707,6 +3795,7 @@ def main() -> int:
     ap_all.add_argument("--epoch", "--epochs", dest="epochs", type=int, default=10)
     ap_all.add_argument("--lr", type=float, default=5e-4)
     ap_all.add_argument("--weight_decay", type=float, default=1e-4)
+    ap_all.add_argument("--grad_clip_norm", type=float, default=0.0)
     ap_all.add_argument("--lr_scheduler", choices=["none", "cosine", "cosine_warmup", "onecycle", "plateau"], default="none")
     ap_all.add_argument("--lr_warmup_ratio", type=float, default=0.0)
     ap_all.add_argument("--lr_min", type=float, default=0.0)
@@ -3742,6 +3831,7 @@ def main() -> int:
     ap_all.add_argument("--best_checkpoint_mode", choices=["immediate", "final_only"], default="immediate")
     ap_all.add_argument("--artifact_mode", choices=["full", "minimal"], default="full")
     ap_all.add_argument("--stability_mode", action="store_true")
+    ap_all.add_argument("--log_interval_batches", type=int, default=0)
 
     args = ap.parse_args()
     if hasattr(args, "labels_csv"):
@@ -3822,6 +3912,8 @@ def main() -> int:
             epochs=int(args.epochs),
             lr=float(args.lr),
             weight_decay=float(args.weight_decay),
+            grad_clip_norm=float(getattr(args, "grad_clip_norm", 0.0)),
+            log_interval_batches=int(getattr(args, "log_interval_batches", 0)),
             lr_scheduler=str(getattr(args, "lr_scheduler", "none")),
             lr_warmup_ratio=float(getattr(args, "lr_warmup_ratio", 0.0)),
             lr_min=float(getattr(args, "lr_min", 0.0)),
@@ -3871,6 +3963,8 @@ def main() -> int:
             epochs=int(args.epochs),
             lr=float(args.lr),
             weight_decay=float(args.weight_decay),
+            grad_clip_norm=float(getattr(args, "grad_clip_norm", 0.0)),
+            log_interval_batches=int(getattr(args, "log_interval_batches", 0)),
             lr_scheduler=str(getattr(args, "lr_scheduler", "none")),
             lr_warmup_ratio=float(getattr(args, "lr_warmup_ratio", 0.0)),
             lr_min=float(getattr(args, "lr_min", 0.0)),
