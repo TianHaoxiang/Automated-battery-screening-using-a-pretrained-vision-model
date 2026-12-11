@@ -1,0 +1,27 @@
+{
+  "original_backup_sha256": "bb46f5ee232b0d9a36e2f8dc513bfd548b13f59bc9db9f1163ac9bd8843e40a8",
+  "final_labels_sha256": "5da5e5a50af2bef00dd63d019c2644db33335c7f3709c2e5cedd0efe0f3d786a",
+  "fresh_index_sha256": "7fd9406d64b1892ed7b20586511f3334aae2f874c8a3d7d3b70d011b9caa114e",
+  "original_cells": 196,
+  "retained_cells": 121,
+  "original_csv_files": 392,
+  "filtered_csv_files": 242,
+  "omitted_whole_csv_files": 150,
+  "retained_cycle_ids": 20225,
+  "removed_cycle_ids": 323149,
+  "removed_by_reason": {
+    "cycle_not_in_final_20225": 287795,
+    "outside_seven_manuscript_datasets": 27786,
+    "cell_without_final_sample": 6436,
+    "cycle_data_without_timeseries": 1132
+  },
+  "failed_index_placeholder_rows": 1,
+  "metadata_rows_removed": 16,
+  "metadata_rows_retained": 121,
+  "missing_selected_cycle_data_rows": 0,
+  "nested_rar_files_omitted": 3,
+  "desktop_metadata_files_omitted": 1,
+  "note": "The 20,225-row final labels table defines the retained cycles; the original extraction script does not derive final labels on its own.",
+  "original_backup_location": "local release draft backups/ (not uploaded)",
+  "curated_root": "Data/Raw_Data/Battery_Archive/"
+}

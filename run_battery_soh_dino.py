@@ -15,8 +15,9 @@ from typing import Dict, List, Optional
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-TRAIN_DIR = PROJECT_ROOT / "train"
-EXTRACT_DIR = PROJECT_ROOT / "extract_feature"
+TRAIN_DIR = PROJECT_ROOT / "Model_Codes"
+EXTRACT_DIR = PROJECT_ROOT / "Data_Process_Codes"
+LEGACY_PROJECT_ROOT = "/mnt/sdb/THX/Battery_THX_HP_P9000"
 
 DATASET_WRAPPERS: Dict[str, str] = {
     "CALCE": "extract_CALCE_feature.py",
@@ -30,7 +31,13 @@ DATASET_WRAPPERS: Dict[str, str] = {
 
 
 def _default_project_root() -> str:
-    return "/mnt/sdb/THX/Battery_THX_HP_P9000"
+    # The environment variable selects the portable working-data root. Keep the
+    # original mount as a fallback for previously recorded local workflows.
+    return str(os.environ.get("BATTERY_SOH_DINO_DATA_ROOT", "")).strip() or LEGACY_PROJECT_ROOT
+
+
+def _uses_data_layout() -> bool:
+    return bool(str(os.environ.get("BATTERY_SOH_DINO_DATA_ROOT", "")).strip())
 
 
 def _default_portable_labels_csv() -> str:
@@ -38,6 +45,8 @@ def _default_portable_labels_csv() -> str:
 
 
 def _default_source_labels_csv() -> str:
+    if _uses_data_layout():
+        return os.path.join(_default_project_root(), "Data", "Data_Process_Output", "soh_classification_results.csv")
     return os.path.join(_default_project_root(), "no_title_outputs", "features", "soh_classification_results.csv")
 
 
@@ -60,10 +69,14 @@ def _default_labels_csv() -> str:
 
 
 def _default_runs_root() -> str:
+    if _uses_data_layout():
+        return os.path.join(_default_project_root(), "Data", "Model_Output")
     return os.path.join(_default_project_root(), "no_title_outputs", "soh_amotf_dino_runs")
 
 
 def _default_exclude_samples_txt() -> str:
+    if _uses_data_layout():
+        return os.path.join(_default_project_root(), "Data", "Data_Process_Output", "exclude_samples.txt")
     return os.path.join(_default_project_root(), "no_title_outputs", "exclude_samples.txt")
 
 
@@ -78,6 +91,8 @@ def _default_stability_split_indices_json() -> str:
 
 
 def _default_archive_root() -> str:
+    if _uses_data_layout():
+        return os.path.join(_default_project_root(), "Data", "Raw_Data")
     return os.path.join(
         _default_project_root(),
         "Battery",
@@ -88,7 +103,15 @@ def _default_archive_root() -> str:
 
 
 def _default_feature_out_dir() -> str:
+    if _uses_data_layout():
+        return os.path.join(_default_project_root(), "Data", "Data_Process_Output", "features")
     return os.path.join(_default_archive_root(), "Battery_Archive", "outputs_analysis", "features")
+
+
+def _default_process_out_dir() -> str:
+    if _uses_data_layout():
+        return os.path.join(_default_project_root(), "Data", "Data_Process_Output")
+    return os.path.join(_default_archive_root(), "outputs")
 
 
 def _normalize_slashes(p: str) -> str:
@@ -99,6 +122,7 @@ def _strip_known_data_root(p: str) -> str:
     s = _normalize_slashes(p).strip()
     for prefix in [
         _default_project_root(),
+        LEGACY_PROJECT_ROOT,
         "/media/haoxiang/THX_HP_P900",
         "F:/",
         "F:",
@@ -339,27 +363,28 @@ def _append_missing_option(cmd: List[str], extra: List[str], flag: str, value: s
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Run battery-soh-dino workflows from the repository root with one command.",
+        description="Run retired battery SOH screening workflows from the repository root.",
         epilog=(
             "Examples:\n"
-            f"  python run_battery_soh_dino.py extract_features --datasets CALCE --max_cells 2\n"
-            f"  python run_battery_soh_dino.py build_amotf --labels_csv {_default_labels_csv()}\n"
-            f"  python run_battery_soh_dino.py run_all --labels_csv {_default_labels_csv()} --runs_root {_default_runs_root()} --run_name exp_full_finetune_run_all --finetune_backbone --lr 5e-4 --npz_norm log1p_minmax --use_class_weights --backbone_lr_mult 0.1 --lr_scheduler cosine_warmup --lr_warmup_ratio 0.1 --lr_min 1e-6 --epochs 50\n"
-            f"  python run_battery_soh_dino.py dataset_sweep --labels_csv {_default_labels_csv()} --runs_root {_default_runs_root()} --run_name exp_dataset_sweep --finetune_backbone --lr 5e-4 --epochs 50\n"
+            "  python run_battery_soh_dino.py extract_dataset --dataset CALCE --max_cells 2\n"
+            "  python run_battery_soh_dino.py build_amotf --labels_csv data/soh_classification_results_portable.csv\n"
+            "  python run_battery_soh_dino.py --dry_run train --epochs 50\n"
             f"  python run_battery_soh_dino.py --dry_run stability_fold1\n"
-            f"  conda activate dinov3 && python run_battery_soh_dino.py stability_fold1\n"
-            f"  conda activate dinov3 && python run_battery_soh_dino.py stability_fold1 --quick_judge\n"
-            f"  BATTERY_SOH_TRAIN_PYTHON=/path/to/dinov3/bin/python python run_battery_soh_dino.py stability_fold1 --epochs 2"
+            "  python run_battery_soh_dino.py stability_fold1 --quick_judge\n"
+            "Set BATTERY_SOH_DINO_DATA_ROOT to the absolute parent of Data/ for portable defaults."
         ),
         formatter_class=argparse.RawTextHelpFormatter,
     )
     parser.add_argument("--dry_run", action="store_true")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("extract_features", help="Run extract_feature/extract_Battery_Archive_feature.py")
+    sub.add_parser("extract_features", help="Run Data_Process_Codes/extract_Battery_Archive_feature.py")
 
-    ap_extract_dataset = sub.add_parser("extract_dataset", help="Run one dataset-specific extract_feature wrapper")
+    ap_extract_dataset = sub.add_parser("extract_dataset", help="Run one dataset-specific Data_Process_Codes wrapper")
     ap_extract_dataset.add_argument("--dataset", choices=sorted(DATASET_WRAPPERS.keys()), required=True)
+
+    sub.add_parser("screen_physics", help="Check extracted charge and discharge curves")
+    sub.add_parser("classify_soh", help="Compute capacity-based SOH labels from accepted curves")
 
     sub.add_parser("build_amotf", help="Run full-data build_amotf")
     sub.add_parser("train", help="Run full-data train")
@@ -375,8 +400,8 @@ def main() -> int:
     ap_stab = sub.add_parser(
         "stability_fold1",
         help=(
-            "Single-fold AMOTF NPZ train on a fixed split_indices.json (default fold1 split), "
-            "50 epochs, same hyperparameters as the pre-refactor hardened stability run, optional log monitor."
+            "Engineering single-fold AMOTF NPZ run using bundled split_indices.json; "
+            "the bundled split is not cell-disjoint."
         ),
     )
     ap_stab.add_argument("--labels_csv", type=str, default=_default_labels_csv())
@@ -391,7 +416,7 @@ def main() -> int:
         "--split_indices_json",
         type=str,
         default="",
-        help="If empty, uses BATTERY_SOH_STABILITY_SPLIT_JSON or run_20260505_011002/.../fold_1/split_indices.json",
+        help="If empty, uses BATTERY_SOH_STABILITY_SPLIT_JSON or the bundled single-fold split.",
     )
     ap_stab.add_argument(
         "--exclude_samples_txt",
@@ -423,6 +448,7 @@ def main() -> int:
         print("PROJECT_ROOT=", str(PROJECT_ROOT))
         print("DEFAULT_ARCHIVE_ROOT=", _default_archive_root())
         print("DEFAULT_FEATURE_OUT_DIR=", _default_feature_out_dir())
+        print("DEFAULT_PROCESS_OUT_DIR=", _default_process_out_dir())
         print("DEFAULT_SOURCE_LABELS_CSV=", _default_source_labels_csv())
         print("DEFAULT_PORTABLE_LABELS_CSV=", _default_portable_labels_csv())
         print("DEFAULT_REFERENCE_LABELS_CSV=", _default_reference_labels_csv())
@@ -451,6 +477,21 @@ def main() -> int:
         cmd = [sys.executable, str(EXTRACT_DIR / wrapper)]
         _append_missing_option(cmd, extra, "--root_dir", _default_archive_root())
         _append_missing_option(cmd, extra, "--out_dir", _default_feature_out_dir())
+        cmd.extend(extra)
+        return _run(cmd, dry_run=bool(args.dry_run))
+
+    if args.cmd == "screen_physics":
+        cmd = [sys.executable, str(EXTRACT_DIR / "check_charge_discharge_physics.py")]
+        _append_missing_option(cmd, extra, "--root", _default_feature_out_dir())
+        _append_missing_option(cmd, extra, "--out_dir", _default_process_out_dir())
+        cmd.extend(extra)
+        return _run(cmd, dry_run=bool(args.dry_run))
+
+    if args.cmd == "classify_soh":
+        cmd = [sys.executable, str(EXTRACT_DIR / "soh_classify_samples.py")]
+        _append_missing_option(cmd, extra, "--report_xlsx", os.path.join(_default_process_out_dir(), "checked_charge_discharge_report.xlsx"))
+        _append_missing_option(cmd, extra, "--meta_xlsx", os.path.join(_default_archive_root(), "Battery_Archive", "dataset_info.xlsx"))
+        _append_missing_option(cmd, extra, "--out_dir", _default_process_out_dir())
         cmd.extend(extra)
         return _run(cmd, dry_run=bool(args.dry_run))
 

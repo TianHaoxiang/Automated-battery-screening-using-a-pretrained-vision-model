@@ -1,483 +1,171 @@
-# Automated-battery-screening-using-a-pretrained-vision-model
+# Automated screening of large-scale retired batteries without manual labeling via a pretrained vision model beyond the battery domain
 
-Battery state-of-health (SOH) classification from voltage/current cycling data, using **amplitude-aware multi-span ordinal transition field (AMOTF)** tensors and a **DINOv3-style** pretrained vision backbone. The pipeline turns 1D curves into image-like tensors (including compressed NPZ variants), then trains a classifier with optional backbone fine-tuning, class weighting, and cross-dataset sweep utilities. It is designed to work with metadata and exports aligned with **Battery Archive**–style cell and cycle tables.
+**Associated manuscript:** *Automated screening of large-scale retired batteries without manual labeling via a pretrained vision model beyond the battery domain* (accepted for publication in *Energy & Environmental Science* on 9 December 2026; final bibliographic details pending).
 
-## Highlights
+**Authors:** Haoxiang Tian¹ ⁷, Yining Tang³ ⁷ *, Shengyu Tao² *, Chunqiu Xia², Zhenglong Lin⁴, Minyan Lu⁵, Jianguo Zhu¹ *, Huadong Mo⁶ *. Haoxiang Tian and Yining Tang contributed equally (⁷); * denotes correspondence in the manuscript.
 
-* Structured conversion of 1D battery voltage/current curves into AMOTF tensors (PNG / NPZ).
-* SOH classification with Hugging Face backbones and optional LoRA / full fine-tuning.
-* Command-line workflows for AMOTF building, `train` / `run_all`, and progressive **dataset-sweep** experiments.
-* Feature-export scripts under `extract_feature/` for preparing labels and paths from multi-source archives.
+¹ School of Electrical and Computer Engineering, The University of Sydney, Sydney, Australia. ² Department of Electrical Engineering, Chalmers University of Technology, Gothenburg, Sweden. ³ School of Engineering, Stanford University, California, USA. ⁴ Department of Physics, University of Illinois at Urbana-Champaign, Urbana, IL, USA. ⁵ Xiamen Lijing New Energy Technology Co., Ltd., Xiamen, China. ⁶ School of Systems and Computing, The University of New South Wales, Canberra, Australia.
 
-The current code uses the original sparse AMOTF construction. Before an AMOTF
-NPZ tensor is passed to the model, each image channel is transformed with
-`log1p` and independently min-max normalized to `[0, 1]`. The former dense-field
-AMOTF v2 construction is retained only in the repository history.
+**Code:** [GitHub repository](https://github.com/TianHaoxiang/Automated-battery-screening-using-a-pretrained-vision-model) · **Curated data and release materials:** Zenodo draft 25044480 (DOI `10.5281/zenodo.25044480` reserved; publication pending) · **Original full source archive:** [Zenodo version 20054162](https://zenodo.org/records/20054162)
 
-## 1. Setup
+## 1. Project Overview
 
-### 1.1 Environments
+This repository supports preliminary **capacity-based state-of-health (SOH) classification** of retired batteries from one complete, physically valid charge–discharge cycle. A data-quality screening stage selects eligible cycles, aligns charge and discharge signals by relative state of charge (SOC), and constructs an **amplitude-aware multi-span ordinal transition field (AMOTF)** for each phase. A **DINOv3 ConvNeXt-Tiny** backbone pretrained beyond the battery domain extracts phase features; concatenated features feed a three-class head. The framework is condition-agnostic across the heterogeneous sources studied in the manuscript.
 
-This project now ships both a conda environment file and a pip requirements file.
+“Label-free” describes deployment without additional manual reading or labeling of a battery's historical information. Supervised SOH labels are used for model training and evaluation. The model does not shorten the physical time required to obtain a charge–discharge cycle. Its output supports preliminary screening; reuse, repurposing, and recycling decisions also require safety and application-specific assessment. A **cycle** is the input and prediction unit, while a **cell** is the grouping unit required for leakage-free evaluation.
 
-Recommended (closest to the manuscript environment):
+The manuscript reports five-fold cross-validation accuracy **0.9626**, macro-F1 **0.9462**, and AUC **0.9931**. A [local re-evaluation of five historical fine-tuned checkpoints](docs/MODEL_TRAINING_VALIDATION.md) matched these rounded numbers, but the saved folds shared cell IDs across training and test and used inputs different from this curated release. New [cell-disjoint five-fold files](docs/CELL_DISJOINT_RERUN.md) cover all 20,225 cycles and 121 cells; they are a new experiment partition, not evidence that the historical manuscript metrics came from cell-disjoint evaluation.
+
+## 2. Repository Structure
+
+This is the structure of **Git-tracked files**, with related files abbreviated; generated data and Zenodo downloads are excluded:
+
+```text
+.
+├── README.md, environment.yml, requirements.txt, .gitignore
+├── run_battery_soh_dino.py                 # root command dispatcher
+├── run_cell_disjoint_5fold.sh              # cell-grouped training launcher
+├── stability_fold1_50epochs.sh             # engineering single-fold launcher
+├── release_metadata_20261210.json          # curated release metadata
+├── data/
+│   ├── soh_classification_results_portable.csv
+│   ├── stability_fold1_split_indices.json  # historical overlapping split
+│   └── cell_disjoint_5fold/                # five new cell-disjoint splits and manifest
+├── Data_Process_Codes/                     # source extraction and data-quality screening
+│   ├── battery_archive_feature_lib.py
+│   ├── extract_Battery_Archive_feature.py
+│   ├── extract_{CALCE,HNEI,Oxford,SNL_LFP,SNL_NCA,SNL_NMC,UL_Purdue}_feature.py
+│   ├── check_charge_discharge_physics.py, soh_classify_samples.py
+│   └── export_batteryarchive_all_cells.py, extract_fm_lists.py, _bootstrap.py
+├── Model_Codes/                            # AMOTF construction and training CLIs
+│   ├── soh_dino_amotf_npz_soc_horizontal.py
+│   ├── create_cell_disjoint_splits.py
+│   ├── soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py
+│   └── soh_dino_amotf_npz_horiz_train_core.py
+├── tools/                                   # release checks, sample comparison, cycle cleanup
+│   ├── check_release_inputs.py
+│   ├── check_cell_disjoint_splits.py
+│   ├── reconcile_samples.py, compare_curves.py
+│   └── build_curated_raw_data.py, attach_historical_model_inputs.py
+├── tests/test_amotf_normalization.py
+└── docs/                                    # release and consistency notes
+```
+
+Neither `Data_Process_Output/` nor `Model_Output/` is tracked in the GitHub root. Both belong under a separate `Data/` working directory when their outputs are actually generated.
+
+The working-data tree shown below is **created locally** after download and processing. None of its large files are tracked on GitHub:
+
+```text
+<working-data-root>/Data/
+├── Raw_Data/Battery_Archive/               # source CSVs and dataset_info.xlsx
+├── Data_Process_Output/features/           # created by extraction
+│   └── <dataset>/samples/<cycle>/
+│       ├── curve.csv, charge.png, discharge.png
+│       └── amotf/amotf_{charge,discharge}.npz  # generated or supplied if available
+```
+
+`Data/Model_Output/` is created only if a model run produces output, so it is absent from the tree above. The final labels preserve their historical `no_title_outputs/features/...` paths; the launcher and model code resolve these to `Data/Data_Process_Output/features/...` when `BATTERY_SOH_DINO_DATA_ROOT` points to `<working-data-root>`. The [curated Zenodo version](https://zenodo.org/records/25044480) supplies both cycle-filtered raw CSVs and all 20,225 final sample directories. The [original full-source version](https://zenodo.org/records/20054162) holds the unfiltered source cohort and a small extracted-feature example. Join the 69 `Data_Process_Output.tar.gz.part-*` files in filename order, verify the joined SHA-256 against Zenodo `manifest.json`, then extract `Raw_Data.tar.gz` and the joined `Data_Process_Output.tar.gz` into the same working-data root. Run `tools/check_release_inputs.py` before training. See [data placement and limitations](docs/REPRODUCIBILITY.md) and the [raw-data reconciliation](docs/RAW_DATA_RECONCILIATION.md).
+
+A typical generated run contains `<runs_root>/<run_name>/<input_mode>/metadata.json`, `run_manifest.json`, `summary.json`, `fold_*/split_indices.json`, metrics, logs, and checkpoints. AMOTF construction writes paired NPZ files under each cycle's `amotf/` directory. These outputs are local artifacts, not Git-tracked inputs.
+
+## 3. Folder-Level Description
+
+| Path | Purpose | Principal input → output |
+| --- | --- | --- |
+| `Data_Process_Codes/` | Source-specific complete-cycle extraction and data-quality preparation | Source cycling records → sample curves, images, index tables, summaries |
+| `Data_Process_Codes/check_charge_discharge_physics.py` | Original charge/discharge curve quality check | Extracted cycle curves → accepted sample report |
+| `Data_Process_Codes/soh_classify_samples.py` | Original capacity integration and three-class labeling | Accepted sample report and cell metadata → SOH labels |
+| `Model_Codes/soh_dino_amotf_npz_soc_horizontal.py` | Main AMOTF builder and classifier CLI | Final labels and cycle directories → AMOTF NPZ, fold metrics and checkpoints |
+| `Model_Codes/soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py` | Progressive dataset-combination experiments | Final labels and encoded samples → sweep runs and aggregates |
+| `Model_Codes/soh_dino_amotf_npz_horiz_train_core.py` | Lower-level training and comparison implementation | Encoded cycle samples → training artifacts |
+| `run_battery_soh_dino.py` | Dispatches commands from the repository root to the above scripts | CLI options → underlying script; it is not a separate method |
+| `data/` | Ordered labels, an archived fixed split, and new cell-disjoint five-fold splits | 20,225 cycle rows; indices into that exact row order |
+| `docs/` | Terminology, data placement, Zenodo release, and consistency findings | Release documentation |
+
+Historical identifiers such as `CMAOTN` in archived paths are retained for compatibility; the manuscript's method name is **AMOTF**. `AMOTF v2` denotes a former dense-field implementation in Git history, while the current code uses sparse AMOTF construction. The loader's `log1p_minmax` transformation of AMOTF NPZ channels occurs **after** signal normalization and encoding. See the [terminology map](docs/TERMINOLOGY.md).
+
+## 4. Data Availability and Placement
+
+Supplementary Table S1 reports seven public source datasets containing **138 raw cells and 314,457 recorded cycles** across four cathode chemistries, three cell formats, and 0.74–3.4 Ah nominal capacities. Data-quality screening retained **121 cells and 20,225 qualified cycle-level records**. Raw recorded cycles are not the model-training sample count.
+
+| Dataset | Chemistry | Cell format | Nominal capacity (Ah) | Raw cells | Raw cycles | Retained cells | Retained records |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| HNEI | Graphite / NMC–LCO | Cylindrical (18650) | 2.8 | 15 | 15,427 | 14 | 10,536 |
+| SNL LFP | Graphite / LFP | Cylindrical (18650) | 1.1 | 30 | 168,645 | 30 | 3,202 |
+| SNL NCA | Graphite / NCA | Cylindrical (18650) | 3.2 | 24 | 31,290 | 20 | 640 |
+| SNL NMC | Graphite / NMC | Cylindrical (18650) | 3.0 | 32 | 76,655 | 32 | 1,603 |
+| Oxford | Graphite / LCO | Pouch | 0.74 | 8 | 519 | 8 | 313 |
+| CALCE | Graphite / LCO | Prismatic | 1.35 | 7 | 12,480 | 7 | 3,773 |
+| UL Purdue | Graphite / NCA | Cylindrical (18650) | 3.4 | 22 | 9,441 | 10 | 158 |
+| **Total** | | | | **138** | **314,457** | **121** | **20,225** |
+
+The workflow checks complete-cycle eligibility, splits charge and discharge phases, applies physical-curve screening, aligns relative SOC, then resamples and normalizes valid signals. CALCE CC–CV transition repair is a corrective step for usable transients; it is distinct from sample exclusion. Supplementary Table S3 and Note 1 define the criteria. The labels CSV contains `sample_id`, `original_path`, `matched_cell_id`, `soh`, and `assigned_class`; classes are **A: SOH ≤ 0.8**, **B: 0.8 < SOH ≤ 0.9**, and **C: SOH > 0.9**.
+
+The [original Zenodo version](https://zenodo.org/records/20054162) lists these source-provenance files (checked against its public API):
+
+| Archive | Contents and purpose | Suggested local placement | Needed for |
+| --- | --- | --- | --- |
+| `battery-soh-dino_project_20260506.tar.gz` | Historical code snapshot, including a `battery-soh-dino/` root | Separate comparison directory; use current GitHub checkout for code | Provenance only |
+| `battery-soh-dino_complete_dataset_20260506.tar.gz` | Original source-data archive; 392 raw CSV members across nine dataset directories, plus three nested RAR files, `dataset_info.xlsx`, and `.DS_Store`; published size 2.45 GB | Place its `Battery_Archive/` root under `<working-data-root>/Data/Raw_Data/` | Source reprocessing |
+| `battery-soh-dino_extract_feature_outputs_20260506.tar.gz` | Small `outputs_analysis/features/` tree (21 archive entries, including one CALCE sample) | Merge under the dataset tree only after checking member paths | Example extraction outputs; insufficient alone for 20,225 labels |
+| `battery-soh-dino_release_materials_20260506.tar.gz` | `release_materials_stage_manual/` with labels, split, metadata, and README | Separate comparison directory; GitHub already tracks current labels and split | Provenance and cross-check |
+
+The full source archive inventory has been checked against the local originals: all 392 outer CSV members are byte-identical, and the three RAR files list the same 392 CSV paths. Seven directories match the manuscript's 138 source cells and 314,457 recorded cycles; the two Michigan directories hold 58 additional cells outside that cohort. None of the source archive members has the `no_title_outputs/features/...` paths required by the final labels. The [raw-data reconciliation](docs/RAW_DATA_RECONCILIATION.md) reports the full extraction, exact cycle-level cleanup, and verified local files prepared for the curated Zenodo draft.
+
+## 5. Code Availability
+
+The public code is this GitHub repository. The Zenodo project archive is a dated snapshot and may differ from the current checkout. No manuscript or reviewer documents are distributed here. The repository keeps only lightweight CSV/JSON metadata; large source data, AMOTF tensors, model weights, run outputs, and caches belong in the local working-data tree or a separately documented release.
+
+## 6. Computational Environment
+
+The manuscript supplement reports a CUDA device, Python 3.10+, PyTorch ≥2.1, torchvision ≥0.16, transformers ≥4.38, NumPy ≥1.23, pandas ≥2.0, and scikit-learn ≥1.2. It does not archive an exact GPU model, CUDA driver/toolkit, or fully locked original environment. `environment.yml` and `requirements.txt` record a **later reconstruction environment**, including Python 3.10.19, PyTorch 2.5.1, torchvision 0.20.1, transformers 4.57.3, and other pinned packages. They should not be cited as the complete original manuscript environment. `environment.yml` requests CUDA 12.1; installation requires compatible hardware and drivers.
 
 ```bash
 conda env create -f environment.yml
 conda activate dinov3
-```
-
-Alternative pip-based install inside an existing Python 3.10 environment:
-
-```bash
+# Alternatively, in a compatible Python 3.10 environment:
 python -m pip install -r requirements.txt
 ```
 
-The manuscript-style environment name remains:
+## 7. Reproducibility Workflow
+
+1. Clone the [GitHub repository](https://github.com/TianHaoxiang/Automated-battery-screening-using-a-pretrained-vision-model) and install the environment above.
+2. After publication, download the curated Zenodo version 25044480 archives. Join its 69 `Data_Process_Output.tar.gz.part-*` files in filename order as directed by `README_RELEASE.md`, verify the joined SHA-256, and extract it alongside `Raw_Data.tar.gz` into one working-data root. Set `BATTERY_SOH_DINO_DATA_ROOT` to that **absolute parent working-data directory**. The old mount mapping remains a fallback when this variable is unset.
+3. If working from source cycling records, run `extract_features`, `screen_physics`, and `classify_soh` in that order. The source-specific wrappers call shared routines in `Data_Process_Codes/`. The physical screen writes accepted-cycle reports; the SOH script integrates discharge capacity and assigns classes using cell metadata. The final 20,225-row table is a documented subset of that broader output; the curated release uses it as an explicit cycle inclusion manifest and reproduces all rows exactly. See the [row-level reconciliation](docs/RAW_DATA_RECONCILIATION.md).
+4. Run `python tools/check_release_inputs.py` to check the 20,225 label-relative directories, paired AMOTF files, and SOH labels. Run `python tools/check_cell_disjoint_splits.py` to verify all five new folds, including cell exclusivity and exact test coverage.
+5. Build AMOTF with `build_amotf`, then train with `train`. `run_all` combines AMOTF construction with its documented comparison route. `dataset_build_amotf` and `dataset_sweep` support progressive dataset-combination experiments. `make_portable_labels` converts an existing ordered labels file; it does not create SOH ground truth.
+6. Review each run's manifest, split indices, dropped-record counts, metrics, and checkpoints. The [audit](docs/CONSISTENCY_AUDIT.md) explains why the historical results do not verify the manuscript's cell-disjoint five-fold protocol.
 
 ```bash
-conda activate dinov3
-```
-
-### 1.2 Python requirements
-
-The pinned versions below are mirrored in `environment.yml` and `requirements.txt`, and were recorded from the active **`dinov3`** environment (`python -V` and each package’s `__version__`). Reinstalls may still differ by platform and wheel index.
-
-* python=3.10.19
-* numpy=1.26.4
-* pandas=2.3.3
-* scikit-learn=1.7.2
-* torch=2.5.1+cu121
-* torchvision=0.20.1+cu121
-* transformers=4.57.3
-* timm=1.0.24
-* Pillow=12.1.1
-* tqdm=4.66.5
-* matplotlib=3.8.4
-* seaborn=0.13.2
-* peft=0.18.1
-
-(`torch` / `torchvision` builds above are CUDA 12.1 wheels.)
-
-## 2. Datasets
-
-Public cycling metadata and archives compatible with this workflow are published on **BatteryArchive.org** (see also the [battery-lcf](https://github.com/battery-lcf) ecosystem):
-
-* [Battery Archive — cycling tests (list view)](https://www.batteryarchive.org/cycle_list.html?t=0001)
-
-## 2.1 Public release links
-
-The canonical public code repository for this project is:
-
-* GitHub repository: [https://github.com/TianHaoxiang/Automated-battery-screening-using-a-pretrained-vision-model](https://github.com/TianHaoxiang/Automated-battery-screening-using-a-pretrained-vision-model)
-
-The Zenodo public release record for the code-and-data package is:
-
-* Zenodo record: [https://zenodo.org/records/20054162](https://zenodo.org/records/20054162)
-* DOI: `10.5281/zenodo.20054162`
-
-Release files published through that Zenodo record:
-
-* Full project archive: [battery-soh-dino_project_20260506.tar.gz](https://zenodo.org/records/20054162/files/battery-soh-dino_project_20260506.tar.gz?download=1)
-* Full dataset archive: [battery-soh-dino_complete_dataset_20260506.tar.gz](https://zenodo.org/records/20054162/files/battery-soh-dino_complete_dataset_20260506.tar.gz?download=1)
-* Extracted-feature archive: [battery-soh-dino_extract_feature_outputs_20260506.tar.gz](https://zenodo.org/records/20054162/files/battery-soh-dino_extract_feature_outputs_20260506.tar.gz?download=1)
-* Labels / release metadata bundle: [battery-soh-dino_release_materials_20260506.tar.gz](https://zenodo.org/records/20054162/files/battery-soh-dino_release_materials_20260506.tar.gz?download=1)
-
-The repository itself also tracks the lightweight, GitHub-hosted dataset files under `data/`:
-
-* `data/soh_classification_results_portable.csv` — portable final labels table bundled with the repository. It currently contains the 20225-sample ordered subset aligned to `exp_full_finetune_run_all/labels_intersection.csv` and preserves the published metadata columns such as `sample_id`, `cycle_index`, `original_path`, `matched_cell_id`, `nominal_capacity`, `measured_capacity`, `soh`, `assigned_class`, `copy_status`, and `issues`.
-* `data/stability_fold1_split_indices.json` — fixed single-fold split definition for the same 20225-row ordering as `data/soh_classification_results_portable.csv`. It stores `train_idx`, `val_idx`, and `test_idx`, and is the default split consumed by `python run_battery_soh_dino.py stability_fold1 --epochs 50`.
-
-Use the scripts in `extract_feature/` to export cells and build intermediate feature/sample tables. Downstream training still expects a final **labels CSV** with columns such as:
-
-* `sample_id`
-* `original_path`
-* `assigned_class`
-
-This repository now includes a portable final labels file at:
-
-```text
-data/soh_classification_results_portable.csv
-```
-
-Its `original_path` values are written relative to a data root (for example `no_title_outputs/features/...`) rather than as machine-specific absolute paths like `F:\...`.
-
-At runtime, the public training scripts resolve those relative paths from:
-
-```bash
-export BATTERY_SOH_DINO_DATA_ROOT=/path/to/your/project-data-root
-```
-
-If the environment variable is not set, the scripts fall back to the built-in path remapping logic used in the original local environment.
-
-## 3. Reproducible workflow from the repository root
-
-All public workflows can now be launched from the repository root with:
-
-```bash
-conda activate dinov3
+export BATTERY_SOH_DINO_DATA_ROOT="$(pwd)/working_data"
 python run_battery_soh_dino.py --help
-```
-
-The root launcher is a thin wrapper around the refactored public scripts under `extract_feature/` and `train/`, so you can either call the launcher or call the underlying scripts directly.
-
-For portable reruns on another machine, set the data root once before running any command:
-
-```bash
-export BATTERY_SOH_DINO_DATA_ROOT=/path/to/THX-or-equivalent-root
-```
-
-If you have your own absolute-path labels file and want to convert it into the portable format used by this repository:
-
-```bash
-python run_battery_soh_dino.py make_portable_labels \
-  --in_labels_csv /absolute/path/to/soh_classification_results.csv \
-  --reference_labels_csv /absolute/path/to/labels_intersection.csv \
-  --out_labels_csv data/soh_classification_results_portable.csv
-```
-
-### 3.1 Data preparation
-
-`extract_feature/` is responsible for parsing Battery Archive–style source tables and writing intermediate sample tables such as `index_samples.csv`, `summary.json`, and per-dataset summaries.
-
-From the repository root:
-
-```bash
-python run_battery_soh_dino.py extract_features
-```
-
-This defaults to:
-
-* `root_dir=/mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/Battery_Archive`
-* `out_dir=/mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/Battery_Archive/outputs_analysis/features`
-
-To run only one dataset wrapper:
-
-```bash
-python run_battery_soh_dino.py extract_dataset --dataset CALCE
-```
-
-**Important:** the training scripts do **not** infer `assigned_class` automatically from the extracted tables. Training requires a final `labels_csv` containing at least `sample_id`, `original_path`, and `assigned_class`. The repository now prefers the bundled portable file by default:
-
-```text
-data/soh_classification_results_portable.csv
-```
-
-The original local file used to generate it was:
-
-```text
-/mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/soh_cmaotn_dino_runs/exp_full_finetune_run_all/labels_intersection.csv
-```
-
-The bundled fixed split file paired with that labels table is:
-
-```text
-data/stability_fold1_split_indices.json
-```
-
-### 3.2 Full-data AMOTF build
-
-```bash
-python run_battery_soh_dino.py build_amotf \
-  --labels_csv data/soh_classification_results_portable.csv
-```
-
-### 3.3 Full-data training
-
-```bash
-python run_battery_soh_dino.py train \
-  --labels_csv data/soh_classification_results_portable.csv \
-  --runs_root /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/soh_amotf_dino_runs \
-  --run_name exp_full_soc_horizontal_npz \
-  --input_mode amotf_npz \
-  --finetune_backbone \
-  --lr 5e-4 \
-  --npz_norm log1p_minmax \
-  --use_class_weights \
-  --backbone_lr_mult 0.1 \
-  --lr_scheduler cosine_warmup \
-  --lr_warmup_ratio 0.1 \
-  --lr_min 1e-6 \
-  --epochs 50 \
-  --num_workers 0
-```
-
-### 3.3.1 Single-Fold (Fixed Split) 50-Epoch Training
-
-If you need a deterministic single-fold reproduction (recommended for “must finish 50 epochs” validation),
-use the fixed-split launcher:
-
-```bash
-conda activate dinov3
-python run_battery_soh_dino.py stability_fold1 --epochs 50
-```
-
-### 3.4 One-command `run_all`
-
-This is the refactored root-level equivalent of the legacy long command:
-
-```bash
-python run_battery_soh_dino.py run_all \
-  --labels_csv data/soh_classification_results_portable.csv \
-  --runs_root /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/soh_amotf_dino_runs \
-  --run_name exp_full_finetune_run_all \
-  --finetune_backbone \
-  --lr 5e-4 \
-  --npz_norm log1p_minmax \
-  --use_class_weights \
-  --backbone_lr_mult 0.1 \
-  --lr_scheduler cosine_warmup \
-  --lr_warmup_ratio 0.1 \
-  --lr_min 1e-6 \
-  --epochs 50 \
-  --num_workers 0
-```
-
-The default `num_workers` in the public training CLIs is now `0` for stability-first reproduction. If a smoke test succeeds on your machine, you can increase it later for throughput.
-
-### 3.4.1 Dataset Combination Sweep (All-Classes Cycles)
-
-The sweep runner is:
-
-* `train/soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py`
-
-It trains **multiple** runs (one per sweep step). Each run defaults to `--kfold 5`.
-For a real `--epoch 50` sweep, expect it to take significantly longer than the single-run training above.
-
-Single-step, single-fold engineering verification (recommended before a full sweep):
-
-```bash
-python train/soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py dataset_sweep \
-  --labels_csv data/soh_classification_results_portable.csv \
-  --runs_root /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/soh_amotf_dino_runs \
-  --run_name exp_dataset_sweep_single_fold_step1 \
-  --split_indices_json /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/soh_amotf_dino_runs/run_20260505_011002/amotf_npz/fold_1/split_indices.json \
-  --epoch 50 \
-  --kfold 5 \
-  --max_steps 1 \
-  --num_workers 0 \
-  --finetune_backbone \
-  --use_class_weights \
-  --lr 5e-4 --backbone_lr_mult 0.1 \
-  --lr_scheduler cosine_warmup --lr_warmup_ratio 0.1 --lr_min 1e-6 \
-  --npz_norm log1p_minmax \
-  --hf_local_only
-```
-
-Full 5-fold sweep (50 epochs per run):
-
-```bash
-python train/soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py dataset_sweep \
-  --labels_csv data/soh_classification_results_portable.csv \
-  --runs_root /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/soh_amotf_dino_runs \
-  --run_name exp_dataset_sweep_full_5fold \
-  --epoch 50 \
-  --kfold 5 \
-  --num_workers 0 \
-  --finetune_backbone \
-  --use_class_weights \
-  --lr 5e-4 --backbone_lr_mult 0.1 \
-  --lr_scheduler cosine_warmup --lr_warmup_ratio 0.1 --lr_min 1e-6 \
-  --npz_norm log1p_minmax \
-  --hf_local_only
-```
-
-### 3.5 Engineering quick-judge for the README-style 50-epoch path
-
-If you want a fast, engineering-oriented answer to “can the current one-command 50-epoch AMOTF NPZ training path start cleanly on this machine?”, use the fixed-split single-fold launcher with `--quick_judge` first:
-
-```bash
-conda activate dinov3
-python run_battery_soh_dino.py stability_fold1 --quick_judge
-```
-
-This uses the same root-level launcher and the same training hyperparameters as the fixed-split 50-epoch stability run, but exits early after a real probe of the critical path:
-
-* load labels and resolve paths
-* map the external `fold_1/split_indices.json`
-* construct dataloaders and the DINOv3-based model
-* run real AMOTF NPZ loading for the first training batch
-* run one real forward / backward / optimizer step on CUDA/CPU
-* run limited validation inference
-* write and re-read a checkpoint artifact
-
-On success, the launcher prints and validates:
-
-* `.../amotf_npz/train.log`
-* `.../amotf_npz/fold_1/quick_judge_report.json`
-
-`quick_judge_report.json` will contain `"status": "pass"` only if that real probe completed successfully.
-
-You can increase probe depth if needed:
-
-```bash
-python run_battery_soh_dino.py stability_fold1 \
-  --quick_judge \
-  --quick_judge_train_batches 2 \
-  --quick_judge_eval_batches 2
-```
-
-After the quick judge passes, launch the full fixed-split 50-epoch run:
-
-```bash
-python run_battery_soh_dino.py stability_fold1 --epochs 50
-```
-
-Important scope note:
-
-* a passing `--quick_judge` is a strong fast check that the README-style launcher, paths, environment, first-batch training path, limited evaluation path, and checkpoint writing path are working
-* it does **not** prove that the full 50-epoch run will always complete without later filesystem, hardware, or long-run stability issues
-
-### 3.6 Dataset-combination sweep
-
-If the required AMOTF NPZ files are not present yet, build them first for the sweep script:
-
-```bash
-python run_battery_soh_dino.py dataset_build_amotf \
-  --labels_csv data/soh_classification_results_portable.csv
-```
-
-Then run the sweep:
-
-```bash
-python run_battery_soh_dino.py dataset_sweep \
-  --labels_csv data/soh_classification_results_portable.csv \
-  --runs_root /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/soh_amotf_dino_runs \
-  --run_name exp_dataset_sweep \
-  --finetune_backbone \
-  --lr 5e-4 \
-  --epochs 50 \
-  --num_workers 0
-```
-
-### 3.7 Reproducibility artifacts
-
-The refactored training scripts now write explicit reproducibility artifacts into the run directories:
-
-* `metadata.json` — hyperparameters, paths, and filtered-sample statistics
-* `run_manifest.json` — Python executable, package versions, Git commit, command line, and deterministic settings
-* `fold_*/split_indices.json` — exact train/val/test splits for each fold
-* `summary.json` — aggregated metrics
-* `run_all_manifest.json` — top-level manifest for `run_all`
-* `dataset_sweep_manifest.json` — top-level manifest for the dataset sweep
-* `data/soh_classification_results_portable.csv` — portable final labels file with machine-independent `original_path`
-
-For the closest possible rerun, keep the following fixed:
-
-* the same `labels_csv`
-* the same `BATTERY_SOH_DINO_DATA_ROOT` (or an equivalent directory tree under it)
-* the same Battery Archive source tree under the referenced `original_path`
-* the same conda environment / package versions
-* the same `seed`
-* the same pretrained Hugging Face weights (use `--hf_local_only` after caching to avoid online changes)
-
-If the root launcher reports that the child process terminated by `SIGSEGV`, the most likely failure mode is a native PyTorch / dataloader crash rather than a Python exception. The default worker count is therefore conservative (`--num_workers 0`) for reproduction-first runs.
-
-## 4. From-zero reproduction checklist
-
-1. Clone the repository and ensure `data/soh_classification_results_portable.csv` is present.
-2. Create the environment with `conda env create -f environment.yml`.
-3. Set `BATTERY_SOH_DINO_DATA_ROOT` to the directory that contains `no_title_outputs/`, `Battery/`, and the referenced sample folders.
-4. Verify the portable labels resolve on your machine:
-
-```bash
 python run_battery_soh_dino.py print_defaults
+python tools/check_release_inputs.py
+python tools/check_cell_disjoint_splits.py
+python run_battery_soh_dino.py --dry_run extract_dataset --dataset CALCE
+python run_battery_soh_dino.py --dry_run screen_physics --export_csv
+python run_battery_soh_dino.py --dry_run classify_soh --no_copy
 python run_battery_soh_dino.py --dry_run build_amotf --labels_csv data/soh_classification_results_portable.csv
+python run_battery_soh_dino.py --dry_run train --labels_csv data/soh_classification_results_portable.csv --runs_root "$BATTERY_SOH_DINO_DATA_ROOT/Data/Model_Output" --split_indices_json data/cell_disjoint_5fold/fold_0/split_indices.json --epochs 50
 ```
 
-5. Cache the Hugging Face model once if you want offline-stable reruns, then add `--hf_local_only` to training commands.
-6. Run a smoke test with the default stable worker setting (`--num_workers 0`).
-7. Run the full workflow:
+Remove `--dry_run` only after the data check passes and you have reviewed the command. The launcher passes options through to the lower-level scripts. For all five new folds, set `DINO_MODEL_DIR` to a local pretrained DINOv3 ConvNeXt-Tiny model directory and `RUNS_ROOT` to the output directory, then run `bash run_cell_disjoint_5fold.sh`. The training CLI rejects cell overlap by default when labels contain `matched_cell_id`; `--allow_cell_overlap` is reserved for explicit historical diagnostics. The archived `stability_fold1` split still overlaps cells. The newly generated folds closely match the manuscript's 7:1:2 row ratio, but do not establish that the historical reported metrics used these folds. The [new-run record](docs/CELL_DISJOINT_RERUN.md) identifies the pretrained weight source and checks, while [training validation](docs/MODEL_TRAINING_VALIDATION.md) records the historical checkpoint recheck.
 
-```bash
-python run_battery_soh_dino.py run_all \
-  --labels_csv data/soh_classification_results_portable.csv \
-  --runs_root /path/to/runs \
-  --run_name exp_full_finetune_run_all \
-  --finetune_backbone \
-  --lr 5e-4 \
-  --npz_norm log1p_minmax \
-  --use_class_weights \
-  --backbone_lr_mult 0.1 \
-  --lr_scheduler cosine_warmup \
-  --lr_warmup_ratio 0.1 \
-  --lr_min 1e-6 \
-  --epochs 50 \
-  --num_workers 0
+For the reported AMOTF method, Supplementary Table S4 specifies **m = 5**, **τ = 1**, **K = {1, 2, 4, 8}**, 2,000 points per phase, 120 ordinal states, a 120 × 120 transition matrix, and a 120 × 120 × 8 tensor per phase. Voltage uses min–max scaling to [0, 1]; current is divided by its maximum absolute value; transition weighting is **1 + EMD**. Charge and discharge are encoded separately, projected to a 224 × 224 × 3 backbone input, and fused by feature concatenation. Supplementary Table S6 reports AdamW, learning rate 5e-4, weight decay 1e-4, batch size 24, 50 epochs, seed 42, and a 0.1 backbone learning-rate multiplier. The paper does not explicitly archive whether optional class weighting was enabled.
+
+## 8. Citation
+
+**Article (accepted manuscript):** Tian, H.; Tang, Y.; Tao, S.; Xia, C.; Lin, Z.; Lu, M.; Zhu, J.; Mo, H. “Automated screening of large-scale retired batteries without manual labeling via a pretrained vision model beyond the battery domain.” *Energy & Environmental Science*, accepted for publication (9 December 2026). Add the article DOI, volume, pages, and publication year when the journal assigns them.
+
+```bibtex
+@unpublished{TianEtAlBatteryScreening2026,
+  author = {Tian, Haoxiang and Tang, Yining and Tao, Shengyu and Xia, Chunqiu and Lin, Zhenglong and Lu, Minyan and Zhu, Jianguo and Mo, Huadong},
+  title = {Automated screening of large-scale retired batteries without manual labeling via a pretrained vision model beyond the battery domain},
+  year = {2026},
+  note = {Accepted for publication in Energy \& Environmental Science on 9 December 2026; final bibliographic details pending}
+}
 ```
 
-8. Confirm that the run directory contains `run_all_manifest.json`, `metadata.json`, `run_manifest.json`, `fold_*/split_indices.json`, and final `summary.json` files.
+**Curated data and code release (cite after publication):** Tian, H. *Automated screening of large-scale retired batteries: curated 20,225-cycle data and code*. Zenodo (2026). Reserved DOI: `10.5281/zenodo.25044480`. The [original full-source version](https://doi.org/10.5281/zenodo.20054162) remains available. These are dataset DOIs, not the article DOI.
 
-## 5. Repository structure
-
-```text
-battery-soh-dino/
-├── run_battery_soh_dino.py
-├── extract_feature/
-│   ├── _bootstrap.py
-│   ├── export_batteryarchive_all_cells.py
-│   ├── extract_Battery_Archive_feature.py
-│   ├── extract_CALCE_feature.py
-│   ├── extract_HNEI_feature.py
-│   ├── extract_Oxford_feature.py
-│   ├── extract_SNL_LFP_feature.py
-│   ├── extract_SNL_NCA_feature.py
-│   ├── extract_SNL_NMC_feature.py
-│   ├── extract_UL_Purdue_feature.py
-│   └── extract_fm_lists.py
-├── lib/
-│   └── battery_archive_feature_lib.py
-├── train/
-│   ├── soh_dino_amotf_npz_horiz_train_core.py
-│   ├── soh_dino_amotf_npz_soc_horizontal.py
-│   └── soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py
-├── data/
-├── outputs/
-└── .gitignore
-```
-
-### Main folders
-
-* `run_battery_soh_dino.py`: root-level one-command launcher for public extract/train workflows.
-* `extract_feature/`: dataset export, filtering, and feature-table preparation.
-* `lib/`: shared utilities for Battery Archive feature processing.
-* `train/`: AMOTF build + DINO training entry points (see **§5**).
-* `data/`: expected location for local datasets or intermediate CSV files.
-* `outputs/`: expected location for tensors, checkpoints, logs, and summaries (ignored by Git by default).
-
-## 6. Training entry points
-
-* **`soh_dino_amotf_npz_soc_horizontal.py`** — self-contained CLI for `build_amotf`, `train`, and `run_all` on full-cycle AMOTF NPZ / PNG inputs.
-* **`soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py`** — self-contained CLI for `build_amotf` plus **dataset_sweep** over fixed dataset combinations.
-* **`soh_dino_amotf_npz_horiz_train_core.py`** — shared implementation module retained alongside the two public CLIs as the minimal upload set for the training code.
-
-Each `train/*.py` file documents additional **command-line examples** in its module header.
-
-## 7. Outputs
-
-Typical artifacts include:
-
-* AMOTF NPZ tensors and optional PNG previews
-* run directories with logs and checkpoints
-* `summary.json` and sweep result CSVs
-
-Large `data/` and `outputs/` trees are excluded from Git to avoid committing raw curves or bulky experiment trees.
-
-## 8. Current status
-
-Included today:
-
-* feature-processing and dataset-export scripts
-* AMOTF tensor generation and DINO-based SOH training CLIs
-* dataset-sweep experiment driver
-
-## 9. Acknowledgement
-
-* Upstream public project: [https://github.com/TianHaoxiang/battery-soh-dino](https://github.com/TianHaoxiang/battery-soh-dino)
-
-* Battery metadata portal: [BatteryArchive.org](https://www.batteryarchive.org/cycle_list.html?t=0001) (see [battery-lcf](https://github.com/battery-lcf)).
-
-## License
-
-No license file has been added yet.  
-
+**Acknowledgements:** The manuscript acknowledges the BLESS project under Horizon Europe Marie Skłodowska-Curie Actions (Grant 101283078), the Australian Economic Accelerator Ignite Grant “Health status estimation and resilient closed-loop supply chain for retired electric vehicle batteries” (IG240100338), and the ACT Government Renewable Energy Innovation Fund project “Online health monitoring and anomaly detection in li-ion batteries via trustworthy AI.” Source-data reuse is subject to each provider's policies, including [BatteryArchive.org](https://www.batteryarchive.org/).

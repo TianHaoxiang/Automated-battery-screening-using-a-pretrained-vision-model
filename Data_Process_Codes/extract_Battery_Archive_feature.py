@@ -18,6 +18,7 @@ def main() -> None:
     parser.add_argument("--mode", default="all_cycles", choices=["last_only", "all_cycles"])
     parser.add_argument("--min_points", type=int, default=50)
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--skip_plots", action="store_true", help="Audit mode: write curves and index without rendering PNGs")
     parser.add_argument("--max_cells", type=int, default=None)
     parser.add_argument("--debug", action="store_true")
 
@@ -75,6 +76,7 @@ def main() -> None:
                     mode=args.mode,
                     min_points=args.min_points,
                     overwrite=bool(args.overwrite),
+                    skip_plots=bool(args.skip_plots),
                     max_cells=args.max_cells,
                     debug=args.debug,
                 )

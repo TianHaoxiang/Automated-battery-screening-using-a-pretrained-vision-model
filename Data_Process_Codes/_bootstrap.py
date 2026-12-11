@@ -8,13 +8,13 @@ def project_root() -> Path:
 
 def ensure_project_paths() -> Path:
     root = project_root()
-    lib_dir = root / "lib"
+    processing_dir = Path(__file__).resolve().parent
     root_s = str(root)
-    lib_s = str(lib_dir)
+    processing_s = str(processing_dir)
     if root_s not in sys.path:
         sys.path.insert(0, root_s)
-    if lib_s not in sys.path:
-        sys.path.insert(0, lib_s)
+    if processing_s not in sys.path:
+        sys.path.insert(0, processing_s)
     return root
 
 

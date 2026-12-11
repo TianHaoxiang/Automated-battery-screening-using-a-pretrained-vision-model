@@ -1,127 +1,15 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-#
-# 自包含单文件：AMOTF NPZ + DINO SOH（横轴 SOC），不依赖同目录其它训练/核心模块。
-#
-# === 必须先读：train 与 npz ===
-# - train --input_mode amotf_npz 要求各样本已存在合法 amotf_charge*.npz / amotf_discharge*.npz（见 build_amotf）。
-# - 若未构建，请先 build_amotf；或直接用 run_all（内部会先 build 再对「曲线交集」训练）。
-# - max_points 与文件名后缀 _mp{值} 规则同 dataset_sweep 脚本说明。
-#
-# === 脚本用途 ===
-# - build_amotf: 从 labels_csv 批量写 AMOTF 到各 original_path/amotf/
-# - train: 全量（或 k 折）SOH 分类训练
-# - run_all: build_amotf → 写交集 labels → 依次 train(amotf_npz) 与 train(png) → 对比表
-#
-# === 命令行（复制后按需改路径；续行反斜杠后勿再跟字符）===
-#
-# --- 帮助 ---
-# python soh_dino_amotf_npz_soc_horizontal.py --help
-# python soh_dino_amotf_npz_soc_horizontal.py build_amotf --help
-# python soh_dino_amotf_npz_soc_horizontal.py train --help
-# python soh_dino_amotf_npz_soc_horizontal.py run_all --help
-#
-# --- build_amotf（默认 max_points=2000）---
-# python /mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/scripts/battery-soh-dino/train/soh_dino_amotf_npz_soc_horizontal.py build_amotf \
-#   --labels_csv /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/features/soh_classification_results.csv
-#
-# --- build_amotf（多进程 / 覆盖）---
-# python /mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/scripts/battery-soh-dino/train/soh_dino_amotf_npz_soc_horizontal.py build_amotf \
-#   --labels_csv /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/features/soh_classification_results.csv \
-#   --max_points 2000 \
-#   --m 5 \
-#   --tau 1 \
-#   --spans 1,2,4,8 \
-#   --out_size 0 \
-#   --overwrite \
-#   --num_workers 4
-#
-# --- train（在已有 npz 后；--epoch 与 --epochs 等价，与 dataset_sweep / CMAOTN 脚本一致）---
-# python /mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/scripts/battery-soh-dino/train/soh_dino_amotf_npz_soc_horizontal.py train \
-#   --labels_csv /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/features/soh_classification_results.csv \
-#   --runs_root /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/soh_amotf_dino_runs \
-#   --run_name exp_full_soc_horizontal_npz \
-#   --input_mode amotf_npz \
-#   --max_points 2000 \
-#   --kfold 5 \
-#   --seed 42 \
-#   --img_size 224 \
-#   --batch_size 24 \
-#   --epochs 50 \
-#   --lr 5e-4 \
-#   --weight_decay 1e-4 \
-#   --lr_scheduler cosine_warmup \
-#   --lr_warmup_ratio 0.1 \
-#   --lr_min 1e-6 \
-#   --lr_plateau_factor 0.5 \
-#   --lr_plateau_patience 2 \
-#   --backbone_lr_mult 0.1 \
-#   --num_workers 4 \
-#   --fusion concat \
-#   --val_ratio 0.2 \
-#   --metric_for_best macro_f1 \
-#   --confidence_gap_threshold 0.3 \
-#   --chan_proj mlp \
-#   --chan_hidden 0 \
-#   --chan_norm group \
-#   --chan_dropout 0.0 \
-#   --npz_norm log1p_minmax \
-#   --npz_global_max_log 10.0 \
-#   --finetune_backbone \
-#   --use_class_weights \
-#   --hf_model_id facebook/dinov3-convnext-tiny-pretrain-lvd1689m
-#
-# --- train：可选追加 ---
-#   --split_indices_json "" \
-#   --exclude_samples_txt "" \
-#   --use_lora --lora_backend auto --lora_r 8 --lora_alpha 16.0 --lora_dropout 0.0 \
-#   --lora_targets pwconv,fc,qkv,proj \
-#   --allow_fallback_backbone \
-#   --hf_local_only
-#
-# --- run_all（一条命令完成 build + 双模态训练 + compare_table.csv）---
-# python /mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/scripts/battery-soh-dino/train/soh_dino_amotf_npz_soc_horizontal.py run_all \
-#   --labels_csv /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/features/soh_classification_results.csv \
-#   --runs_root /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/soh_amotf_dino_runs \
-#   --run_name exp_full_finetune_run_all \
-#   --max_points 2000 \
-#   --m 5 \
-#   --tau 1 \
-#   --spans 1,2,4,8 \
-#   --out_size 0 \
-#   --overwrite \
-#   --num_workers_build 4 \
-#   --kfold 5 \
-#   --seed 42 \
-#   --img_size 224 \
-#   --batch_size 24 \
-#   --epochs 50 \
-#   --lr 5e-4 \
-#   --weight_decay 1e-4 \
-#   --lr_scheduler cosine_warmup \
-#   --lr_warmup_ratio 0.1 \
-#   --lr_min 1e-6 \
-#   --lr_plateau_factor 0.5 \
-#   --lr_plateau_patience 2 \
-#   --backbone_lr_mult 0.1 \
-#   --num_workers 4 \
-#   --fusion concat \
-#   --val_ratio 0.2 \
-#   --metric_for_best macro_f1 \
-#   --confidence_gap_threshold 0.3 \
-#   --chan_proj mlp \
-#   --chan_hidden 0 \
-#   --chan_norm group \
-#   --chan_dropout 0.0 \
-#   --npz_norm log1p_minmax \
-#   --npz_global_max_log 10.0 \
-#   --finetune_backbone \
-#   --use_class_weights \
-#   --hf_model_id facebook/dinov3-convnext-tiny-pretrain-lvd1689m
-#
-# --- run_all：仅离线（已缓存权重）在上一段末尾追加 ---
-#   --hf_local_only
+"""Build AMOTF representations and train the retired-battery SOH classifier.
 
+The public root launcher dispatches build_amotf, train, and run_all here.
+Each qualified complete charge-discharge cycle needs a curve.csv. Training in
+amotf_npz mode needs paired charge/discharge NPZ files built with the same
+max_points setting. Charge and discharge are encoded separately; the loader's
+log1p_minmax option acts on encoded NPZ channels, after signal preprocessing.
+See README.md and docs/REPRODUCIBILITY.md for portable commands and release
+limitations. Historical filenames and stored paths are retained for compatibility.
+"""
 
 import argparse
 import csv
@@ -216,6 +104,10 @@ def _resolve_relative_data_path(p: str) -> str:
     candidates: List[str] = []
     env_root = str(os.environ.get("BATTERY_SOH_DINO_DATA_ROOT", "")).strip()
     if env_root:
+        if rel.startswith("no_title_outputs/features/"):
+            current = os.path.join(env_root, "Data", "Data_Process_Output", "features", rel[len("no_title_outputs/features/"):])
+            if os.path.exists(current):
+                return os.path.normpath(current)
         candidates.append(env_root)
     candidates.extend(KNOWN_LINUX_ROOTS)
     candidates.append(str(_repo_root()))
@@ -322,6 +214,9 @@ def _default_labels_csv() -> str:
     )
 
 def _default_runs_root() -> str:
+    data_root = str(os.environ.get("BATTERY_SOH_DINO_DATA_ROOT", "")).strip()
+    if data_root:
+        return os.path.join(data_root, "Data", "Model_Output")
     return os.path.join(
         _platform_root(),
         "Battery",
@@ -389,6 +284,31 @@ def _save_torch_checkpoint_atomic(path: Path, payload: Dict[str, Any]) -> None:
     tmp_path = Path(str(path) + ".tmp")
     torch.save(payload, tmp_path)
     os.replace(tmp_path, path)
+
+
+def _capture_training_rng_state(torch_mod: Any, train_loader: Any) -> Dict[str, Any]:
+    state: Dict[str, Any] = {
+        "python": random.getstate(),
+        "numpy": np.random.get_state(),
+        "torch_cpu": torch_mod.get_rng_state(),
+    }
+    if torch_mod.cuda.is_available():
+        state["torch_cuda"] = torch_mod.cuda.get_rng_state_all()
+    generator = getattr(train_loader, "generator", None)
+    if generator is not None:
+        state["train_loader_generator"] = generator.get_state()
+    return state
+
+
+def _restore_training_rng_state(torch_mod: Any, train_loader: Any, state: Dict[str, Any]) -> None:
+    random.setstate(state["python"])
+    np.random.set_state(state["numpy"])
+    torch_mod.set_rng_state(state["torch_cpu"])
+    if torch_mod.cuda.is_available() and "torch_cuda" in state:
+        torch_mod.cuda.set_rng_state_all(state["torch_cuda"])
+    generator = getattr(train_loader, "generator", None)
+    if generator is not None and "train_loader_generator" in state:
+        generator.set_state(state["train_loader_generator"])
 
 
 # ----------------------------
@@ -1284,7 +1204,14 @@ def load_label_rows(labels_csv: str) -> List[Dict[str, Any]]:
         lab = str(r.get("assigned_class", "")).strip()
         if not op or not lab:
             continue
-        out.append({"sample_id": str(r.get("sample_id", "")).strip(), "original_path": op, "assigned_class": lab})
+        cell_raw = r.get("matched_cell_id", "")
+        cell_id = "" if cell_raw is None or (isinstance(cell_raw, float) and np.isnan(cell_raw)) else str(cell_raw).strip()
+        out.append({
+            "sample_id": str(r.get("sample_id", "")).strip(),
+            "original_path": op,
+            "matched_cell_id": cell_id,
+            "assigned_class": lab,
+        })
     return out
 
 
@@ -1513,6 +1440,7 @@ def build_amotf_images_from_csv(
 @dataclass
 class SampleRecord:
     sample_id: str
+    matched_cell_id: str
     original_path: str
     dataset_name: str
     assigned_class: str
@@ -1556,6 +1484,7 @@ def _load_records(
         out.append(
             SampleRecord(
                 sample_id=sid,
+                matched_cell_id=str(r.get("matched_cell_id", "")).strip(),
                 original_path=op,
                 dataset_name=ds,
                 assigned_class=lab,
@@ -2393,7 +2322,9 @@ def train_dino_soh_classifier(
     allow_fallback_backbone: bool,
     hf_model_id: str,
     hf_local_only: bool,
+    grad_clip_norm: float = 0.0,
     group_by_sample_id: bool = False,
+    allow_cell_overlap: bool = False,
     use_class_weights: bool = False,
     quick_judge: bool = False,
     quick_judge_train_batches: int = 1,
@@ -2488,6 +2419,19 @@ def train_dino_soh_classifier(
     if len(records) < 20:
         LOGGER.error("Too few usable samples after filtering: %d", len(records))
         LOGGER.error("Dropped summary: %s", dropped)
+        return 2
+
+    has_cell_ids = any(rr.matched_cell_id for rr in records)
+    if has_cell_ids and not all(rr.matched_cell_id for rr in records):
+        LOGGER.error("Some records have no matched_cell_id; cell-disjoint validation is impossible")
+        return 2
+    if has_cell_ids and not split_indices_json and not allow_cell_overlap:
+        LOGGER.error(
+            "The default cycle-level k-fold split shares cells across subsets. "
+            "Generate cell-disjoint indices with Model_Codes/create_cell_disjoint_splits.py "
+            "and pass each fold via --split_indices_json. "
+            "Use --allow_cell_overlap only to reproduce an explicitly historical cycle-level run."
+        )
         return 2
 
     LOGGER.info("input_mode=%s samples=%d", input_mode, len(records))
@@ -2643,9 +2587,11 @@ def train_dino_soh_classifier(
                 "seed": int(seed),
                 "img_size": int(img_size),
                 "batch_size": int(batch_size),
+                "num_workers": int(num_workers),
                 "epochs": int(epochs),
                 "lr": float(lr),
                 "weight_decay": float(weight_decay),
+                "grad_clip_norm": float(grad_clip_norm),
                 "lr_scheduler": str(lr_scheduler),
                 "lr_warmup_ratio": float(lr_warmup_ratio),
                 "lr_min": float(lr_min),
@@ -2657,6 +2603,9 @@ def train_dino_soh_classifier(
                 "metric_for_best": metric_for_best,
                 "confidence_gap_threshold": float(confidence_gap_threshold),
                 "finetune_backbone": bool(finetune_backbone_effective),
+                "use_class_weights": bool(use_class_weights),
+                "hf_model_id": str(hf_model_id),
+                "hf_local_only": bool(hf_local_only),
                 "chan_proj": str(chan_proj),
                 "chan_hidden": int(chan_hidden),
                 "chan_norm": str(chan_norm),
@@ -2724,6 +2673,20 @@ def train_dino_soh_classifier(
         if not os.path.exists(split_indices_json):
             LOGGER.error("split_indices_json not found: %s", split_indices_json)
             return 2
+        split_manifest = Path(split_indices_json).parent.parent / "manifest.json"
+        if split_manifest.is_file():
+            with open(split_manifest, "r", encoding="utf-8") as f:
+                expected_sha256 = str(json.load(f).get("labels_sha256", ""))
+            if expected_sha256:
+                with open(labels_csv, "rb") as f:
+                    actual_sha256 = hashlib.sha256(f.read()).hexdigest()
+                if actual_sha256 != expected_sha256:
+                    LOGGER.error(
+                        "Cell-disjoint split labels SHA-256 mismatch: expected=%s actual=%s",
+                        expected_sha256,
+                        actual_sha256,
+                    )
+                    return 2
         with open(split_indices_json, "r", encoding="utf-8") as f:
             d = json.load(f)
         try:
@@ -2851,6 +2814,19 @@ def train_dino_soh_classifier(
             tr_sub, va_sub = next(sss.split(np.zeros(len(trainval_idx)), joint_keys[trainval_idx]))
             tr_idx = trainval_idx[tr_sub]
             va_idx = trainval_idx[va_sub]
+
+        split_indices = [tr_idx.tolist(), va_idx.tolist(), test_idx.tolist()]
+        combined_indices = [index for subset in split_indices for index in subset]
+        if len(combined_indices) != len(records) or set(combined_indices) != set(range(len(records))):
+            LOGGER.error("fold=%d split indices do not cover every retained record exactly once", int(fold_id))
+            return 2
+        if has_cell_ids:
+            cell_sets = [{records[index].matched_cell_id for index in subset} for subset in split_indices]
+            overlaps = [len(cell_sets[i] & cell_sets[j]) for i, j in ((0, 1), (0, 2), (1, 2))]
+            LOGGER.info("fold=%d cell_counts=%s cell_overlap_train_val_test=%s", int(fold_id), [len(s) for s in cell_sets], overlaps)
+            if any(overlaps) and not allow_cell_overlap:
+                LOGGER.error("fold=%d cell IDs overlap across train, validation, or test", int(fold_id))
+                return 2
 
         fold_dir = run_dir / f"fold_{fold_id}"
         _ensure_dir(fold_dir)
@@ -3099,6 +3075,46 @@ def train_dino_soh_classifier(
             crit = nn.CrossEntropyLoss()
         LOGGER.info("fold=%d stage=criterion_ready use_class_weights=%s", int(fold_id), bool(use_class_weights))
 
+        checkpoint_config = {
+            "labels_sha256": hashlib.sha256(Path(labels_csv).read_bytes()).hexdigest(),
+            "split_sha256": hashlib.sha256(Path(split_indices_json).read_bytes()).hexdigest() if split_indices_json else "",
+            "exclude_samples_sha256": hashlib.sha256(Path(exclude_samples_txt).read_bytes()).hexdigest() if exclude_samples_txt and Path(exclude_samples_txt).is_file() else "",
+            "input_mode": input_mode,
+            "max_points": int(max_points),
+            "seed": int(seed),
+            "img_size": int(img_size),
+            "batch_size": int(batch_size),
+            "num_workers": int(num_workers),
+            "epochs": int(epochs),
+            "lr": float(lr),
+            "weight_decay": float(weight_decay),
+            "grad_clip_norm": float(grad_clip_norm),
+            "lr_scheduler": sched_name,
+            "lr_warmup_ratio": float(lr_warmup_ratio),
+            "lr_min": float(lr_min),
+            "backbone_lr_mult": float(backbone_lr_mult),
+            "fusion": fusion,
+            "metric_for_best": metric_for_best,
+            "val_ratio": float(val_ratio),
+            "finetune_backbone": bool(finetune_backbone_effective),
+            "use_class_weights": bool(use_class_weights),
+            "use_lora": bool(use_lora),
+            "lora_backend": str(lora_backend),
+            "lora_r": int(lora_r),
+            "lora_alpha": float(lora_alpha),
+            "lora_dropout": float(lora_dropout),
+            "lora_targets": str(lora_targets),
+            "chan_proj": str(chan_proj),
+            "chan_hidden": int(chan_hidden),
+            "chan_norm": str(chan_norm),
+            "chan_dropout": float(chan_dropout),
+            "npz_norm": str(npz_norm),
+            "npz_global_max_log": float(npz_global_max_log),
+            "hf_model_id": str(hf_model_id),
+            "hf_local_only": bool(hf_local_only),
+        }
+        config_fingerprint = hashlib.sha256(json.dumps(checkpoint_config, sort_keys=True).encode("utf-8")).hexdigest()
+
         best_score = -1e9
         best_epoch = -1
         start_epoch = 0
@@ -3118,6 +3134,12 @@ def train_dino_soh_classifier(
                 LOGGER.exception("fold=%d stage=resume_load_failed path=%s", int(fold_id), str(last_pt_path))
                 resume_payload = None
             if isinstance(resume_payload, dict):
+                saved_fingerprint = str(resume_payload.get("config_fingerprint", ""))
+                if saved_fingerprint and saved_fingerprint != config_fingerprint:
+                    LOGGER.error("fold=%d stage=resume_config_mismatch saved=%s current=%s", int(fold_id), saved_fingerprint, config_fingerprint)
+                    return 2
+                if not saved_fingerprint:
+                    LOGGER.warning("fold=%d stage=resume_legacy_checkpoint_without_config_fingerprint", int(fold_id))
                 ckpt_epoch = int(resume_payload.get("epoch", -1))
                 ckpt_input_channels = int(resume_payload.get("input_channels", ds_in_ch))
                 ckpt_target_epochs = int(resume_payload.get("epochs", epochs))
@@ -3143,6 +3165,9 @@ def train_dino_soh_classifier(
                         opt.load_state_dict(resume_payload["optimizer"])
                         if sched is not None and resume_payload.get("scheduler") is not None:
                             sched.load_state_dict(resume_payload["scheduler"])
+                        rng_state = resume_payload.get("rng_state")
+                        if isinstance(rng_state, dict):
+                            _restore_training_rng_state(torch, train_loader, rng_state)
                         best_score = float(resume_payload.get("best_score", -1e9))
                         best_epoch = int(resume_payload.get("best_epoch", -1))
                         start_epoch = max(0, int(ckpt_epoch) + 1)
@@ -3321,6 +3346,8 @@ def train_dino_soh_classifier(
                 logits = model((xc, xd))
                 loss = crit(logits, yy)
                 loss.backward()
+                if float(grad_clip_norm) > 0:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=float(grad_clip_norm))
                 opt.step()
                 if sched is not None and bool(sched_step_per_batch):
                     sched.step()
@@ -3405,6 +3432,8 @@ def train_dino_soh_classifier(
                         "best_epoch": int(best_epoch),
                         "best_score": float(best_score),
                         "input_channels": int(ds_in_ch),
+                        "rng_state": _capture_training_rng_state(torch, train_loader),
+                        "config_fingerprint": config_fingerprint,
                     },
                 )
 
@@ -3420,6 +3449,8 @@ def train_dino_soh_classifier(
                     "best_epoch": int(best_epoch),
                     "best_score": float(best_score),
                     "input_channels": int(ds_in_ch),
+                    "rng_state": _capture_training_rng_state(torch, train_loader),
+                    "config_fingerprint": config_fingerprint,
                 },
             )
 
@@ -3584,6 +3615,7 @@ def _write_labels_subset(in_labels_csv: str, original_paths_keep: set, out_csv: 
                 {
                     "sample_id": str(r.get("sample_id", "")).strip(),
                     "original_path": _to_portable_original_path(str(r.get("original_path", "")).strip() or op),
+                    "matched_cell_id": str(r.get("matched_cell_id", "")).strip(),
                     "assigned_class": str(r.get("assigned_class", "")).strip(),
                 }
             )
@@ -3668,7 +3700,7 @@ def _parse_spans(s: str) -> List[int]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="AMOTF image build + DINOv3 SOH classification (SOC-horizontal, full-data only)."
+        description="AMOTF construction and capacity-based SOH classification with DINOv3 ConvNeXt-Tiny (relative SOC alignment)."
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -3690,6 +3722,7 @@ def main() -> int:
     ap_train.add_argument("--max_points", type=int, default=2000)
     ap_train.add_argument("--kfold", type=int, default=5)
     ap_train.add_argument("--split_indices_json", type=str, default="")
+    ap_train.add_argument("--allow_cell_overlap", action="store_true", help="Only for reproducing historical cycle-level splits")
     ap_train.add_argument("--exclude_samples_txt", type=str, default="")
     ap_train.add_argument("--seed", type=int, default=42)
     ap_train.add_argument("--img_size", type=int, default=224)
@@ -3697,6 +3730,7 @@ def main() -> int:
     ap_train.add_argument("--epoch", "--epochs", dest="epochs", type=int, default=10)
     ap_train.add_argument("--lr", type=float, default=5e-4)
     ap_train.add_argument("--weight_decay", type=float, default=1e-4)
+    ap_train.add_argument("--grad_clip_norm", type=float, default=0.0)
     ap_train.add_argument("--lr_scheduler", choices=["none", "cosine", "cosine_warmup", "onecycle", "plateau"], default="none")
     ap_train.add_argument("--lr_warmup_ratio", type=float, default=0.0)
     ap_train.add_argument("--lr_min", type=float, default=0.0)
@@ -3738,6 +3772,7 @@ def main() -> int:
     ap_train.add_argument("--best_checkpoint_mode", choices=["immediate", "final_only"], default="immediate")
     ap_train.add_argument("--artifact_mode", choices=["full", "minimal"], default="full")
     ap_train.add_argument("--stability_mode", action="store_true")
+    ap_train.add_argument("--log_interval_batches", type=int, default=0)
 
     ap_all = sub.add_parser("run_all", help="Build AMOTF then train AMOTF and PNG baseline under one run dir")
     ap_all.add_argument("--labels_csv", type=str, default=_default_labels_csv())
@@ -3752,6 +3787,7 @@ def main() -> int:
     ap_all.add_argument("--num_workers_build", type=int, default=0)
     ap_all.add_argument("--kfold", type=int, default=5)
     ap_all.add_argument("--split_indices_json", type=str, default="")
+    ap_all.add_argument("--allow_cell_overlap", action="store_true", help="Only for reproducing historical cycle-level splits")
     ap_all.add_argument("--exclude_samples_txt", type=str, default="")
     ap_all.add_argument("--seed", type=int, default=42)
     ap_all.add_argument("--img_size", type=int, default=224)
@@ -3759,6 +3795,7 @@ def main() -> int:
     ap_all.add_argument("--epoch", "--epochs", dest="epochs", type=int, default=10)
     ap_all.add_argument("--lr", type=float, default=5e-4)
     ap_all.add_argument("--weight_decay", type=float, default=1e-4)
+    ap_all.add_argument("--grad_clip_norm", type=float, default=0.0)
     ap_all.add_argument("--lr_scheduler", choices=["none", "cosine", "cosine_warmup", "onecycle", "plateau"], default="none")
     ap_all.add_argument("--lr_warmup_ratio", type=float, default=0.0)
     ap_all.add_argument("--lr_min", type=float, default=0.0)
@@ -3794,6 +3831,7 @@ def main() -> int:
     ap_all.add_argument("--best_checkpoint_mode", choices=["immediate", "final_only"], default="immediate")
     ap_all.add_argument("--artifact_mode", choices=["full", "minimal"], default="full")
     ap_all.add_argument("--stability_mode", action="store_true")
+    ap_all.add_argument("--log_interval_batches", type=int, default=0)
 
     args = ap.parse_args()
     if hasattr(args, "labels_csv"):
@@ -3866,6 +3904,7 @@ def main() -> int:
             max_points=int(args.max_points),
             kfold=int(args.kfold),
             split_indices_json=str(getattr(args, "split_indices_json", "")),
+            allow_cell_overlap=bool(getattr(args, "allow_cell_overlap", False)),
             exclude_samples_txt=str(getattr(args, "exclude_samples_txt", "")),
             seed=int(args.seed),
             img_size=int(args.img_size),
@@ -3873,6 +3912,8 @@ def main() -> int:
             epochs=int(args.epochs),
             lr=float(args.lr),
             weight_decay=float(args.weight_decay),
+            grad_clip_norm=float(getattr(args, "grad_clip_norm", 0.0)),
+            log_interval_batches=int(getattr(args, "log_interval_batches", 0)),
             lr_scheduler=str(getattr(args, "lr_scheduler", "none")),
             lr_warmup_ratio=float(getattr(args, "lr_warmup_ratio", 0.0)),
             lr_min=float(getattr(args, "lr_min", 0.0)),
@@ -3914,6 +3955,7 @@ def main() -> int:
             max_points=int(args.max_points),
             kfold=int(args.kfold),
             split_indices_json=str(getattr(args, "split_indices_json", "")),
+            allow_cell_overlap=bool(getattr(args, "allow_cell_overlap", False)),
             exclude_samples_txt=str(getattr(args, "exclude_samples_txt", "")),
             seed=int(args.seed),
             img_size=int(args.img_size),
@@ -3921,6 +3963,8 @@ def main() -> int:
             epochs=int(args.epochs),
             lr=float(args.lr),
             weight_decay=float(args.weight_decay),
+            grad_clip_norm=float(getattr(args, "grad_clip_norm", 0.0)),
+            log_interval_batches=int(getattr(args, "log_interval_batches", 0)),
             lr_scheduler=str(getattr(args, "lr_scheduler", "none")),
             lr_warmup_ratio=float(getattr(args, "lr_warmup_ratio", 0.0)),
             lr_min=float(getattr(args, "lr_min", 0.0)),
