@@ -1,0 +1,169 @@
+{
+  "labels_csv": "data/soh_classification_results_portable.csv",
+  "labels_sha256": "5da5e5a50af2bef00dd63d019c2644db33335c7f3709c2e5cedd0efe0f3d786a",
+  "n_rows": 20225,
+  "n_cells": 121,
+  "method": "mixed-integer cell-group allocation; each cell tested once across five folds",
+  "target_row_ratio_train_val_test": [
+    0.7,
+    0.1,
+    0.2
+  ],
+  "folds": [
+    {
+      "fold": 0,
+      "n_rows": {
+        "train": 14157,
+        "val": 2023,
+        "test": 4045
+      },
+      "n_cells": {
+        "train": 57,
+        "val": 40,
+        "test": 24
+      },
+      "class_counts": {
+        "train": {
+          "C": 2741,
+          "A": 8265,
+          "B": 3151
+        },
+        "val": {
+          "B": 450,
+          "A": 1239,
+          "C": 334
+        },
+        "test": {
+          "C": 267,
+          "B": 901,
+          "A": 2877
+        }
+      },
+      "cell_overlap": 0
+    },
+    {
+      "fold": 1,
+      "n_rows": {
+        "train": 14158,
+        "val": 2022,
+        "test": 4045
+      },
+      "n_cells": {
+        "train": 35,
+        "val": 33,
+        "test": 53
+      },
+      "class_counts": {
+        "train": {
+          "B": 3226,
+          "A": 8196,
+          "C": 2736
+        },
+        "val": {
+          "C": 291,
+          "B": 454,
+          "A": 1277
+        },
+        "test": {
+          "B": 822,
+          "A": 2908,
+          "C": 315
+        }
+      },
+      "cell_overlap": 0
+    },
+    {
+      "fold": 2,
+      "n_rows": {
+        "train": 14158,
+        "val": 2022,
+        "test": 4045
+      },
+      "n_cells": {
+        "train": 55,
+        "val": 50,
+        "test": 16
+      },
+      "class_counts": {
+        "train": {
+          "C": 2653,
+          "B": 3215,
+          "A": 8290
+        },
+        "val": {
+          "B": 450,
+          "A": 1250,
+          "C": 322
+        },
+        "test": {
+          "B": 837,
+          "A": 2841,
+          "C": 367
+        }
+      },
+      "cell_overlap": 0
+    },
+    {
+      "fold": 3,
+      "n_rows": {
+        "train": 14161,
+        "val": 2022,
+        "test": 4042
+      },
+      "n_cells": {
+        "train": 50,
+        "val": 51,
+        "test": 20
+      },
+      "class_counts": {
+        "train": {
+          "C": 2621,
+          "B": 3082,
+          "A": 8458
+        },
+        "val": {
+          "B": 480,
+          "A": 1222,
+          "C": 320
+        },
+        "test": {
+          "B": 940,
+          "A": 2701,
+          "C": 401
+        }
+      },
+      "cell_overlap": 0
+    },
+    {
+      "fold": 4,
+      "n_rows": {
+        "train": 14154,
+        "val": 2023,
+        "test": 4048
+      },
+      "n_cells": {
+        "train": 72,
+        "val": 41,
+        "test": 8
+      },
+      "class_counts": {
+        "train": {
+          "C": 1016,
+          "B": 3050,
+          "A": 10088
+        },
+        "val": {
+          "B": 450,
+          "A": 1239,
+          "C": 334
+        },
+        "test": {
+          "C": 1992,
+          "B": 1002,
+          "A": 1054
+        }
+      },
+      "cell_overlap": 0
+    }
+  ]
+}

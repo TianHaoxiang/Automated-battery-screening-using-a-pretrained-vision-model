@@ -1,78 +1,21 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
+"""Build AMOTF representations and train the retired-battery SOH classifier.
 
-# === 脚本用途 ===
-# - 全功能 AMOTF + DINO SOH：build_amotf / train / run_all
-# - 默认输入 amotf_npz；train 亦支持 amotf、png
-# - 若仅需「全量数据」或「dataset 组合 sweep」，可改用同目录自包含脚本:
-#     soh_dino_amotf_npz_soc_horizontal.py
-#     soh_dino_amotf_npz_dataset_cycles_all_classes_soc_horizontal.py
-#
-# === 通用说明 ===
-# - train 前需已有对应 npz；全量 npz 由 build_amotf 生成。
-# - 续行使用反斜杠 \ 时，该行末尾不得再跟其它字符（否则 shell 会把下一行粘坏）。
-# - 离线推理训练可加: --hf_local_only（需已缓存 HuggingFace 权重）。
-#
-# === 命令行（路径可按机器修改；续行 \ 后勿再跟字符）===
-#
-# --- 帮助 ---
-# python /mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/scripts/battery-soh-dino/train/soh_dino_amotf_npz_horiz_train_core.py --help
-#
-# --- build_amotf ---
-# python /mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/scripts/battery-soh-dino/train/soh_dino_amotf_npz_horiz_train_core.py build_amotf \
-#   --labels_csv /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/features/soh_classification_results.csv \
-#   --max_points 2000 \
-#   --m 5 --tau 1 --spans 1,2,4,8 \
-#   --out_size 0 --overwrite --num_workers 4
-#
-# --- train（全量 amotf_npz；--epoch 与 --epochs 等价）---
-# python /mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/scripts/battery-soh-dino/train/soh_dino_amotf_npz_horiz_train_core.py train \
-#   --labels_csv /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/features/soh_classification_results.csv \
-#   --runs_root /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/soh_amotf_dino_runs \
-#   --run_name exp_train_npz \
-#   --input_mode amotf_npz \
-#   --max_points 2000 \
-#   --kfold 5 \
-#   --epochs 50 \
-#   --batch_size 24 \
-#   --lr 5e-4 \
-#   --weight_decay 1e-4 \
-#   --lr_scheduler cosine_warmup \
-#   --lr_warmup_ratio 0.1 \
-#   --lr_min 1e-6 \
-#   --backbone_lr_mult 0.1 \
-#   --finetune_backbone \
-#   --use_class_weights \
-#   --npz_norm log1p_minmax \
-#   --npz_global_max_log 10.0 \
-#   --num_workers 4
-#
-# --- run_all ---
-# python /mnt/sdb/THX/Battery_THX_HP_P9000/Battery/dataset/Tao/Battery_Archive/scripts/battery-soh-dino/train/soh_dino_amotf_npz_horiz_train_core.py run_all \
-#   --labels_csv /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/features/soh_classification_results.csv \
-#   --runs_root /mnt/sdb/THX/Battery_THX_HP_P9000/no_title_outputs/soh_amotf_dino_runs \
-#   --run_name exp_run_all \
-#   --max_points 2000 \
-#   --epochs 50 \
-#   --finetune_backbone \
-#   --use_class_weights \
-#   --lr_scheduler cosine_warmup \
-#   --lr_warmup_ratio 0.1 \
-#   --lr_min 1e-6 \
-#   --backbone_lr_mult 0.1 \
-#   --npz_norm log1p_minmax \
-#   --npz_global_max_log 10.0 \
-#   --num_workers_build 4 \
-#   --num_workers 4
-
-
-
- # 备份版本, 横轴为SOC, 纵轴为电压和电流, 将电压和电流(充放电电压+充放电电流)用amotf转为图像后用dino分类
- # 目前最好结果: /media/haoxiang/THX_HP_P900/Battery/dataset/Tao/Battery_Archive/outputs/soh_amotf_dino_runs/run_20260124_014958
+The public root launcher dispatches build_amotf, train, and run_all here.
+Each qualified complete charge-discharge cycle needs a curve.csv. Training in
+amotf_npz mode needs paired charge/discharge NPZ files built with the same
+max_points setting. Charge and discharge are encoded separately; the loader's
+log1p_minmax option acts on encoded NPZ channels, after signal preprocessing.
+See README.md and docs/REPRODUCIBILITY.md for portable commands and release
+limitations. Historical filenames and stored paths are retained for compatibility.
+"""
 
 import argparse
 import csv
+import faulthandler
 import importlib
+import io
 from functools import partial
 import hashlib
 import json
@@ -87,6 +30,7 @@ import sys
 import time
 import traceback
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -95,6 +39,11 @@ import numpy as np
 
 
 LOGGER = logging.getLogger("soh_amotf_dino")
+
+try:
+    faulthandler.enable(all_threads=True)
+except Exception:
+    pass
 
 
 ALLOWED_DATASETS = [
@@ -113,7 +62,7 @@ LABEL_MAP = {"A": 0, "B": 1, "C": 2}
 INV_LABEL = {v: k for k, v in LABEL_MAP.items()}
 
 
-# Cross-OS path handling (Windows F:\ -> Ubuntu /media/haoxiang/THX_HP_P900/ and vice versa)
+
 PLATFORM_IS_WIN = os.name == "nt"
 KNOWN_WIN_ROOT = r"F:\\"
 KNOWN_LINUX_ROOT = "/media/haoxiang/THX_HP_P900"
@@ -155,6 +104,10 @@ def _resolve_relative_data_path(p: str) -> str:
     candidates: List[str] = []
     env_root = str(os.environ.get("BATTERY_SOH_DINO_DATA_ROOT", "")).strip()
     if env_root:
+        if rel.startswith("no_title_outputs/features/"):
+            current = os.path.join(env_root, "Data", "Data_Process_Output", "features", rel[len("no_title_outputs/features/"):])
+            if os.path.exists(current):
+                return os.path.normpath(current)
         candidates.append(env_root)
     candidates.extend(KNOWN_LINUX_ROOTS)
     candidates.append(str(_repo_root()))
@@ -177,7 +130,13 @@ def _to_portable_original_path(p: str) -> str:
     s = _normalize_slashes(str(p).strip())
     if not s:
         return s
-    prefixes = [_default_data_root(), *KNOWN_LINUX_ROOTS, KNOWN_WIN_ROOT, "F:/", "F:\\"]
+    prefixes = [
+        _default_data_root(),
+        *KNOWN_LINUX_ROOTS,
+        KNOWN_WIN_ROOT,
+        "F:/",
+        "F:\\",
+    ]
     for prefix in prefixes:
         q = _normalize_slashes(prefix).rstrip("/")
         if not q:
@@ -188,6 +147,7 @@ def _to_portable_original_path(p: str) -> str:
             return ""
     return s
 
+
 def remap_known_root(p: str) -> str:
     s = str(p).strip()
     if not s:
@@ -195,7 +155,7 @@ def remap_known_root(p: str) -> str:
     if not _is_explicit_path(s):
         return _resolve_relative_data_path(s)
     if PLATFORM_IS_WIN:
-        # Map Linux mount root to Windows drive
+
         for root in KNOWN_LINUX_ROOTS:
             if s.startswith(root):
                 rest = s[len(root):].lstrip("/\\")
@@ -203,7 +163,7 @@ def remap_known_root(p: str) -> str:
                 return out.replace("/", "\\")
         return s.replace("/", "\\")
     else:
-        # POSIX: map F:\... -> /mnt/.../..., prefer an existing mount
+
         m = re.match(r"^([A-Za-z]):[\\/](.*)$", s)
         if m:
             drive = m.group(1).upper()
@@ -254,6 +214,9 @@ def _default_labels_csv() -> str:
     )
 
 def _default_runs_root() -> str:
+    data_root = str(os.environ.get("BATTERY_SOH_DINO_DATA_ROOT", "")).strip()
+    if data_root:
+        return os.path.join(data_root, "Data", "Model_Output")
     return os.path.join(
         _platform_root(),
         "Battery",
@@ -323,9 +286,34 @@ def _save_torch_checkpoint_atomic(path: Path, payload: Dict[str, Any]) -> None:
     os.replace(tmp_path, path)
 
 
-# ----------------------------
-# Public APIs (to be filled)
-# ----------------------------
+def _capture_training_rng_state(torch_mod: Any, train_loader: Any) -> Dict[str, Any]:
+    state: Dict[str, Any] = {
+        "python": random.getstate(),
+        "numpy": np.random.get_state(),
+        "torch_cpu": torch_mod.get_rng_state(),
+    }
+    if torch_mod.cuda.is_available():
+        state["torch_cuda"] = torch_mod.cuda.get_rng_state_all()
+    generator = getattr(train_loader, "generator", None)
+    if generator is not None:
+        state["train_loader_generator"] = generator.get_state()
+    return state
+
+
+def _restore_training_rng_state(torch_mod: Any, train_loader: Any, state: Dict[str, Any]) -> None:
+    random.setstate(state["python"])
+    np.random.set_state(state["numpy"])
+    torch_mod.set_rng_state(state["torch_cpu"])
+    if torch_mod.cuda.is_available() and "torch_cuda" in state:
+        torch_mod.cuda.set_rng_state_all(state["torch_cuda"])
+    generator = getattr(train_loader, "generator", None)
+    if generator is not None and "train_loader_generator" in state:
+        generator.set_state(state["train_loader_generator"])
+
+
+
+
+
 
 
 def _tqdm(it: Iterable, *, total: Optional[int] = None, desc: str = ""):
@@ -478,12 +466,187 @@ def _make_loader_kwargs(torch_mod: Any, *, seed: int, num_workers: int) -> Dict[
     generator.manual_seed(int(seed))
     kwargs: Dict[str, Any] = {
         "num_workers": int(num_workers),
-        "pin_memory": bool(getattr(torch_mod.cuda, "is_available", lambda: False)()) and int(num_workers) <= 0,
+        "pin_memory": False,
         "generator": generator,
     }
     if int(num_workers) > 0:
         kwargs["worker_init_fn"] = partial(_seed_dataloader_worker, base_seed=int(seed))
     return kwargs
+
+
+def _infer_npz_input_channels(a: np.ndarray) -> Tuple[int, Tuple[int, int, int]]:
+    a = np.asarray(a)
+    if a.ndim != 3:
+        raise RuntimeError(f"Unexpected npz tensor ndim={int(a.ndim)}")
+    h0, w0, k0 = int(a.shape[0]), int(a.shape[1]), int(a.shape[2])
+    if (k0 <= 64) and (h0 > 64) and (w0 > 64):
+        return int(k0), (int(h0), int(w0), int(k0))
+    if (h0 <= 64) and (w0 > 64) and (k0 > 64):
+        return int(h0), (int(w0), int(k0), int(h0))
+    return int(k0), (int(h0), int(w0), int(k0))
+
+
+def _inspect_npz_tensor(path: str, *, key: str) -> Tuple[int, Tuple[int, int, int]]:
+    q = remap_known_root(path)
+    try:
+        with np.load(q, allow_pickle=False) as z:
+            if str(key) not in z.files:
+                raise RuntimeError(f"Missing key {key!r} in npz: {q}")
+            a = z[str(key)]
+    except Exception as e:
+        raise RuntimeError(f"Failed to inspect npz: {q} err={e}") from e
+    return _infer_npz_input_channels(np.asarray(a))
+
+
+def _validate_npz_tensor_consistency(
+    records: Sequence['SampleRecord'],
+    *,
+    key: str,
+    charge_attr: str,
+    discharge_attr: str,
+    max_records: int = 256,
+) -> Dict[str, Any]:
+    expected_channels: Optional[int] = None
+    example_shape: Optional[Tuple[int, int, int]] = None
+    checked = 0
+    total = int(len(records))
+    limit = int(max_records) if int(max_records) > 0 else total
+    if total > limit:
+        step = max(1, int(math.ceil(float(total) / float(limit))))
+        subset = [records[i] for i in range(0, total, step)][:limit]
+    else:
+        subset = list(records)
+    for r in subset:
+        cp = str(getattr(r, charge_attr))
+        dp = str(getattr(r, discharge_attr))
+        c_ch, c_shape = _inspect_npz_tensor(cp, key=str(key))
+        d_ch, d_shape = _inspect_npz_tensor(dp, key=str(key))
+        if int(c_ch) != int(d_ch):
+            raise RuntimeError(
+                f"Charge/discharge channel mismatch sample_id={r.sample_id} charge_channels={int(c_ch)} discharge_channels={int(d_ch)} charge_path={cp} discharge_path={dp}"
+            )
+        if expected_channels is None:
+            expected_channels = int(c_ch)
+            example_shape = tuple(int(x) for x in c_shape)
+        elif int(c_ch) != int(expected_channels):
+            raise RuntimeError(
+                f"Inconsistent input_channels sample_id={r.sample_id} expected={int(expected_channels)} got={int(c_ch)} charge_path={cp} canonical_shape={tuple(int(x) for x in c_shape)}"
+            )
+        checked += 1
+    return {
+        "samples_checked": int(checked),
+        "samples_total": int(total),
+        "sample_stride": int(max(1, int(math.ceil(float(total) / float(max(1, checked)))))) if checked > 0 else 0,
+        "input_channels": int(expected_channels or 3),
+        "example_shape": list(example_shape) if example_shape is not None else [0, 0, 0],
+    }
+
+
+def _build_npz_bytes_cache(
+    records: Sequence['SampleRecord'],
+    *,
+    charge_attr: str,
+    discharge_attr: str,
+) -> Dict[str, bytes]:
+    cache: Dict[str, bytes] = {}
+    total_bytes = 0
+    total_files = 0
+    for r in records:
+        for attr in (str(charge_attr), str(discharge_attr)):
+            p = remap_known_root(str(getattr(r, attr, "") or "").strip())
+            if not p or p in cache:
+                continue
+            try:
+                with _open_binary_read_noatime(p) as f:
+                    payload = f.read()
+            except Exception as e:
+                raise RuntimeError(f"Failed to cache npz bytes: {p} err={e}") from e
+            cache[p] = payload
+            total_files += 1
+            total_bytes += len(payload)
+    LOGGER.info(
+        "npz_bytes_cache_ready files=%d total_bytes=%d total_mb=%.3f",
+        int(total_files),
+        int(total_bytes),
+        float(total_bytes) / float(1024 * 1024),
+    )
+    return cache
+
+
+def _build_npz_bytes_cache_for_indices(
+    records: Sequence['SampleRecord'],
+    indices: Sequence[int],
+    *,
+    charge_attr: str,
+    discharge_attr: str,
+) -> Dict[str, bytes]:
+    picked = [records[int(i)] for i in indices]
+    return _build_npz_bytes_cache(
+        picked,
+        charge_attr=str(charge_attr),
+        discharge_attr=str(discharge_attr),
+    )
+
+
+def _extend_npz_bytes_cache_for_indices(
+    cache: Optional[Dict[str, bytes]],
+    records: Sequence['SampleRecord'],
+    indices: Sequence[int],
+    *,
+    charge_attr: str,
+    discharge_attr: str,
+    log_prefix: str,
+) -> Dict[str, bytes]:
+    out: Dict[str, bytes] = dict(cache or {})
+    added_files = 0
+    added_bytes = 0
+    for i in indices:
+        r = records[int(i)]
+        for attr in (str(charge_attr), str(discharge_attr)):
+            p = remap_known_root(str(getattr(r, attr, "") or "").strip())
+            if not p or p in out:
+                continue
+            try:
+                with _open_binary_read_noatime(p) as f:
+                    payload = f.read()
+            except Exception as e:
+                raise RuntimeError(f"Failed to extend npz bytes cache: {p} err={e}") from e
+            out[p] = payload
+            added_files += 1
+            added_bytes += len(payload)
+    LOGGER.info(
+        "%s added_files=%d added_bytes=%d total_files=%d total_mb=%.3f",
+        str(log_prefix),
+        int(added_files),
+        int(added_bytes),
+        int(len(out)),
+        float(sum(len(v) for v in out.values())) / float(1024 * 1024) if out else 0.0,
+    )
+    return out
+
+
+@contextmanager
+def _open_binary_read_noatime(path: str):
+    q = remap_known_root(str(path))
+    flags = int(getattr(os, "O_RDONLY", 0))
+    noatime = int(getattr(os, "O_NOATIME", 0))
+    fd: Optional[int] = None
+    file_obj = None
+    try:
+        try:
+            fd = os.open(q, flags | noatime)
+        except (AttributeError, PermissionError, OSError):
+            fd = os.open(q, flags)
+        file_obj = os.fdopen(fd, "rb", closefd=True)
+        fd = None
+        yield file_obj
+    finally:
+        try:
+            if file_obj is not None:
+                file_obj.close()
+        finally:
+            if fd is not None:
+                os.close(fd)
 
 
 def _try_module_version(module_name: str) -> str:
@@ -543,7 +706,7 @@ def _try_import_pil_image():
 def stable_argsort(a: np.ndarray) -> np.ndarray:
     return np.argsort(a, kind="stable")
 
-# 序数编码
+
 def permutation_to_index(perm: np.ndarray) -> int:
     m = len(perm)
     code = 0
@@ -556,12 +719,12 @@ def permutation_to_index(perm: np.ndarray) -> int:
         code = code * (m - i) + c
     return int(code)
 
-# 获取windows来序数编码
+
 def get_permutation_index(window: np.ndarray) -> int:
     idx = stable_argsort(window)
     return permutation_to_index(idx)
 
-# 计算emd权重
+
 def calculate_emd_weight(window_a_sorted: np.ndarray, window_b_sorted: np.ndarray) -> float:
     m = int(window_a_sorted.size)
     if m <= 0:
@@ -571,26 +734,26 @@ def calculate_emd_weight(window_a_sorted: np.ndarray, window_b_sorted: np.ndarra
 
 
 def build_amotf_single_modality(series: np.ndarray, m: int, tau: int, span_set: List[int]) -> np.ndarray:
-    # 预处理,去除异常值
+
     x = np.asarray(series, dtype=float)
     x = x[np.isfinite(x)]
     n = int(x.size)
-    # 计算模式数
+
     num_patterns = math.factorial(int(m))
-    # 窗口长度
+
     if n < (m - 1) * tau + 1:
         return np.zeros((num_patterns, num_patterns, len(span_set)), dtype=np.float32)
-    # 构造延迟嵌入窗口（ordinal windows）
+
     num_windows = n - (m - 1) * tau
     windows = np.stack([x[i : i + m * tau : tau] for i in range(num_windows)], axis=0)
-    # 把窗口映射成“排列模式索引”
+
     patterns = np.array([get_permutation_index(w) for w in windows], dtype=np.int32)
-    # 排序窗口（为权重计算做准备）
+
     windows_sorted = np.sort(windows, axis=1, kind="stable")
-    # 初始化输出张量
+
     out = np.zeros((num_patterns, num_patterns, len(span_set)), dtype=np.float32)
 
-    # amotf 算法
+
     for s_idx, s in enumerate(span_set):
         if s <= 0:
             continue
@@ -599,17 +762,17 @@ def build_amotf_single_modality(series: np.ndarray, m: int, tau: int, span_set: 
             continue
         mat = out[:, :, s_idx]
         for t in range(0, max_t + 1):
-            # 计算转移模式
+
             src = int(patterns[t])
             tgt = int(patterns[t + s])
-            # 计算转移权重
+
             w_src = windows_sorted[t]
             w_tgt = windows_sorted[t + s]
             weight = calculate_emd_weight(w_src, w_tgt)
             mat[src, tgt] += weight
     return out
 
-# _amotf_worker 封装
+
 def _amotf_worker(payload: Tuple[str, int, int, int, List[int], int, bool]) -> Tuple[bool, str]:
     sample_dir, out_size, m, tau, spans, max_points, overwrite = payload
     return build_and_save_amotf_for_sample(
@@ -622,13 +785,13 @@ def _amotf_worker(payload: Tuple[str, int, int, int, List[int], int, bool]) -> T
         overwrite=bool(overwrite),
     )
 
-# 对v和i两个方式分别建立 amotf 算法
+
 def build_amotf_multimodal(voltage: np.ndarray, current: np.ndarray, m: int, tau: int, span_set: List[int]) -> np.ndarray:
     av = build_amotf_single_modality(voltage, m, tau, span_set)
     ai = build_amotf_single_modality(current, m, tau, span_set)
     return np.concatenate([av, ai], axis=2)
 
-# 转为为uint 8图像, 最大值最小值归一化方式,可能为问题根因 !
+
 def to_uint8_img(x: np.ndarray, per_channel: bool = True) -> np.ndarray:
     x = np.asarray(x, dtype=np.float32)
     if x.ndim == 2:
@@ -654,7 +817,7 @@ def to_uint8_img(x: np.ndarray, per_channel: bool = True) -> np.ndarray:
     y = np.clip(y * 255.0, 0, 255).astype(np.uint8)
     return y
 
-# 从多通道中重建rgb图像 !
+
 def make_rgb_from_multichan(tensor_hwk: np.ndarray) -> np.ndarray:
     H, W, K = tensor_hwk.shape
     half = int(K // 2)
@@ -666,7 +829,7 @@ def make_rgb_from_multichan(tensor_hwk: np.ndarray) -> np.ndarray:
     rgb = np.stack([R, G, B], axis=2)
     return to_uint8_img(rgb, per_channel=True)
 
-# 保存uint8图像
+
 def save_png_uint8(arr_uint8_hw3: np.ndarray, path: Path, out_size: int = 224) -> None:
     Image = _try_import_pil_image()
     if Image is None:
@@ -678,7 +841,7 @@ def save_png_uint8(arr_uint8_hw3: np.ndarray, path: Path, out_size: int = 224) -
     im.save(str(path))
 
 
-# 从已有列名中，根据一组模式（精确匹配优先，其次正则匹配），挑选最合适的一列(读文件)
+
 def _pick_col(cols: Sequence[str], patterns: Sequence[str]) -> Optional[str]:
     cols_s = [str(c) for c in cols]
     lower_map = {c.lower(): c for c in cols_s}
@@ -693,7 +856,7 @@ def _pick_col(cols: Sequence[str], patterns: Sequence[str]) -> Optional[str]:
     return None
 
 
-# 横轴为SOC, 纵轴为电压或者电流
+
 def read_curve_csv(curve_csv: str) -> Optional[Dict[str, Any]]:
     if not os.path.exists(curve_csv):
         return None
@@ -770,7 +933,7 @@ def split_charge_discharge(curve: Dict[str, Any], min_points: int = 30) -> Tuple
              return None, None, "no_valid_rows"
          df = df.sort_values(time_col, kind="stable")
 
-         # 基于标签区分充电和放电
+
          if phase_col is not None and phase_col in df.columns:
              ph = df[phase_col].astype(str)
              df_c = df.loc[ph == "charge"]
@@ -784,7 +947,7 @@ def split_charge_discharge(curve: Dict[str, Any], min_points: int = 30) -> Tuple
                      df_d[curr_col].to_numpy(dtype=float),
                  ), "phase"
 
-         # 否则用电压高点来判断充放电
+
          vv = df[volt_col].to_numpy(dtype=float)
          ii = df[curr_col].to_numpy(dtype=float)
          k = int(np.nanargmax(vv))
@@ -948,7 +1111,7 @@ def resample_series_by_x(x: np.ndarray, y: np.ndarray, max_points: int = 2000) -
      if x.size == 1:
          return np.full((m,), float(y[0]), dtype=float)
 
-     # 保持横轴方向：如果 SOC 递减（常见于 discharge），则输出也保持递减
+
      reverse_out = False
      if float(x[0]) > float(x[-1]):
          x = x[::-1]
@@ -988,14 +1151,14 @@ def resample_series(x: np.ndarray, max_points: int = 2000) -> np.ndarray:
      if x.size == tgt:
          return x
 
-     # 线性插值
+
      idx = np.linspace(0, x.size - 1, num=tgt)
      i0 = np.floor(idx).astype(int)
      i1 = np.minimum(i0 + 1, x.size - 1)
      w = idx - i0
      return (1.0 - w) * x[i0] + w * x[i1]
 
-# 最小值归一化到0，最大值归一化到1，其他值线性插值
+
 def _norm_minmax(x: np.ndarray, *, eps: float = 1e-8) -> np.ndarray:
     x = np.asarray(x, dtype=float)
     mask = np.isfinite(x)
@@ -1010,7 +1173,7 @@ def _norm_minmax(x: np.ndarray, *, eps: float = 1e-8) -> np.ndarray:
     y = np.where(mask, y, 0.0)
     return np.clip(y, 0.0, 1.0).astype(float)
 
-# 最大绝对值归一化到1，其他值线性插值
+
 def _norm_maxabs(x: np.ndarray, *, eps: float = 1e-8) -> np.ndarray:
     x = np.asarray(x, dtype=float)
     mask = np.isfinite(x)
@@ -1023,7 +1186,7 @@ def _norm_maxabs(x: np.ndarray, *, eps: float = 1e-8) -> np.ndarray:
     y = np.where(mask, y, 0.0)
     return y.astype(float)
 
-# 读取标签文件，返回包含sample_id, original_path, assigned_class的字典列表
+
 def load_label_rows(labels_csv: str) -> List[Dict[str, Any]]:
     labels_csv = remap_known_root(labels_csv)
     if not os.path.exists(labels_csv):
@@ -1041,7 +1204,14 @@ def load_label_rows(labels_csv: str) -> List[Dict[str, Any]]:
         lab = str(r.get("assigned_class", "")).strip()
         if not op or not lab:
             continue
-        out.append({"sample_id": str(r.get("sample_id", "")).strip(), "original_path": op, "assigned_class": lab})
+        cell_raw = r.get("matched_cell_id", "")
+        cell_id = "" if cell_raw is None or (isinstance(cell_raw, float) and np.isnan(cell_raw)) else str(cell_raw).strip()
+        out.append({
+            "sample_id": str(r.get("sample_id", "")).strip(),
+            "original_path": op,
+            "matched_cell_id": cell_id,
+            "assigned_class": lab,
+        })
     return out
 
 
@@ -1106,14 +1276,14 @@ def _load_exclude_sets(exclude_samples_txt: str, *, labels_csv: str) -> Tuple[se
             exclude_paths.add(op)
     return exclude_sid_base, exclude_paths
 
-# 生成amotf输出文件名后缀，用于区分不同采样点数的amotf结果文件
+
 def _amotf_name_suffix(max_points: int) -> str:
     mp = int(max_points)
     if mp == 2000:
         return ""
     return f"_mp{mp}"
 
-# 生成amotf输出文件路径
+
 def _amotf_output_paths(sample_dir: str, *, max_points: int) -> Dict[str, Path]:
     out_dir = Path(remap_known_root(sample_dir)) / "amotf"
     suf = _amotf_name_suffix(int(max_points))
@@ -1125,7 +1295,7 @@ def _amotf_output_paths(sample_dir: str, *, max_points: int) -> Dict[str, Path]:
         "d_npz": out_dir / f"amotf_discharge{suf}.npz",
     }
 
-# 构建amotf并保存结果文件
+
 def build_and_save_amotf_for_sample(
     sample_dir: str,
     *,
@@ -1161,23 +1331,23 @@ def build_and_save_amotf_for_sample(
     if c_trip is None or d_trip is None:
         return False, f"split_failed:{why}"
 
-    # 分离充电和放电曲线（SOC, V, I）
+
     s_c, v_c, i_c = c_trip
     s_d, v_d, i_d = d_trip
     
-    # 采样（横轴 SOC）
+
     v_c = resample_series_by_x(s_c, v_c, max_points=max_points)
     i_c = resample_series_by_x(s_c, i_c, max_points=max_points)
     v_d = resample_series_by_x(s_d, v_d, max_points=max_points)
     i_d = resample_series_by_x(s_d, i_d, max_points=max_points)
     
-    # 归一化
+
     v_c = _norm_minmax(v_c)
     v_d = _norm_minmax(v_d)
     i_c = _norm_maxabs(i_c)
     i_d = _norm_maxabs(i_d)
 
-    # 根据充电和放电分别构建amotf
+
     tens_c = build_amotf_multimodal(v_c, i_c, m=m, tau=tau, span_set=spans)
     tens_d = build_amotf_multimodal(v_d, i_d, m=m, tau=tau, span_set=spans)
 
@@ -1185,7 +1355,7 @@ def build_and_save_amotf_for_sample(
     np.savez_compressed(str(c_npz), amotf=tens_c.astype(np.float32))
     np.savez_compressed(str(d_npz), amotf=tens_d.astype(np.float32))
 
-    # 生成RGB图像（三通道：电压，电流，取平均（！可以考虑换））
+
     rgb_c = make_rgb_from_multichan(tens_c)
     rgb_d = make_rgb_from_multichan(tens_d)
     save_png_uint8(rgb_c, c_png, out_size=out_size)
@@ -1205,7 +1375,7 @@ def amotf_core() -> Dict[str, Any]:
         "make_rgb_from_multichan": make_rgb_from_multichan,
     }
 
-# 封装（从csv中构建amotf并保存结果文件）
+
 def build_amotf_images_from_csv(
     *,
     labels_csv: str,
@@ -1267,221 +1437,10 @@ def build_amotf_images_from_csv(
         LOGGER.info("reason_top: %s = %d", k, v)
     return 0
 
-# 新建partial_cycles目录
-def _partial_sample_dir(original_sample_dir: str, *, num_splits: int, partial_index: int, partial_phase: str) -> str:
-    return os.path.join(
-        str(original_sample_dir),
-        "partial_cycles",
-        f"seg{int(num_splits):02d}",
-        str(partial_phase),
-        f"p{int(partial_index):02d}",
-    )
-
-# 计算partial_cycles目录下每个partial_index的起始索引(倒序从后1/20（对应partial_index=1）到全量（对应partial_index=20）)
-def _partial_start_index(n: int, *, num_splits: int, partial_index: int) -> int:
-    n = int(n)
-    if n <= 1:
-        return 0
-    denom = int(num_splits)
-    if denom <= 0:
-        return 0
-    i = int(partial_index)
-    i = max(1, min(i, denom))
-    frac_start = 1.0 - (float(i) / float(denom))
-    start = int(math.floor(frac_start * float(n - 1)))
-    start = max(0, min(start, n - 1))
-    return start
-
-# 构建partial_cycles目录下每个partial_index的amotf并保存结果文件
-def build_and_save_amotf_for_partial_cycle(
-    original_sample_dir: str,
-    partial_sample_dir: str,
-    *,
-    out_size: int,
-    m: int,
-    tau: int,
-    spans: List[int],
-    max_points: int,
-    overwrite: bool,
-    num_splits: int,
-    partial_index: int,
-    partial_phase: str,
-) -> Tuple[bool, str]:
-    curve_csv = os.path.join(original_sample_dir, "curve.csv")
-    if not os.path.exists(curve_csv):
-        return False, "missing_curve_csv"
-
-    paths = _amotf_output_paths(partial_sample_dir, max_points=int(max_points))
-    out_dir = paths["out_dir"]
-    c_png = paths["c_png"]
-    d_png = paths["d_png"]
-    c_npz = paths["c_npz"]
-    d_npz = paths["d_npz"]
-
-    if (
-        (not overwrite)
-        and c_png.exists()
-        and d_png.exists()
-        and _is_valid_npz(str(c_npz))
-        and _is_valid_npz(str(d_npz))
-    ):
-        return True, "exists"
-
-    curve = read_curve_csv(curve_csv)
-    if curve is None:
-        return False, "curve_parse_failed"
-    c_trip, d_trip, why = split_charge_discharge_with_soc(curve)
-    if c_trip is None or d_trip is None:
-        return False, f"split_failed:{why}"
-
-    s_c, v_c, i_c = c_trip
-    s_d, v_d, i_d = d_trip
-
-    ph = str(partial_phase).strip().lower()
-    if ph not in ("charge", "discharge"):
-        ph = "charge"
-
-    if ph == "charge":
-        start = _partial_start_index(int(len(v_c)), num_splits=int(num_splits), partial_index=int(partial_index))
-        s_c = np.asarray(s_c, dtype=float)[start:]
-        v_c = np.asarray(v_c, dtype=float)[start:]
-        i_c = np.asarray(i_c, dtype=float)[start:]
-    else:
-        start = _partial_start_index(int(len(v_d)), num_splits=int(num_splits), partial_index=int(partial_index))
-        s_d = np.asarray(s_d, dtype=float)[start:]
-        v_d = np.asarray(v_d, dtype=float)[start:]
-        i_d = np.asarray(i_d, dtype=float)[start:]
-
-    # 采样（横轴 SOC）
-    v_c = resample_series_by_x(s_c, v_c, max_points=max_points)
-    i_c = resample_series_by_x(s_c, i_c, max_points=max_points)
-    v_d = resample_series_by_x(s_d, v_d, max_points=max_points)
-    i_d = resample_series_by_x(s_d, i_d, max_points=max_points)
-
-    v_c = _norm_minmax(v_c)
-    v_d = _norm_minmax(v_d)
-    i_c = _norm_maxabs(i_c)
-    i_d = _norm_maxabs(i_d)
-    # 根据充电和放电分别构建amotf
-    tens_c = build_amotf_multimodal(v_c, i_c, m=m, tau=tau, span_set=spans)
-    tens_d = build_amotf_multimodal(v_d, i_d, m=m, tau=tau, span_set=spans)
-
-    _ensure_dir(out_dir)
-    np.savez_compressed(str(c_npz), amotf=tens_c.astype(np.float32))
-    np.savez_compressed(str(d_npz), amotf=tens_d.astype(np.float32))
-
-    rgb_c = make_rgb_from_multichan(tens_c)
-    rgb_d = make_rgb_from_multichan(tens_d)
-    save_png_uint8(rgb_c, c_png, out_size=out_size)
-    save_png_uint8(rgb_d, d_png, out_size=out_size)
-
-    return True, "ok"
-
-# 封装partial_cycles目录下每个partial_index的amotf构建
-def _partial_amotf_worker(payload: Tuple[str, str, int, int, int, List[int], int, bool, int, int, str]) -> Tuple[bool, str]:
-    original_sample_dir, partial_sample_dir, out_size, m, tau, spans, max_points, overwrite, num_splits, partial_index, partial_phase = payload
-    return build_and_save_amotf_for_partial_cycle(
-        original_sample_dir,
-        partial_sample_dir,
-        out_size=int(out_size),
-        m=int(m),
-        tau=int(tau),
-        spans=list(spans),
-        max_points=int(max_points),
-        overwrite=bool(overwrite),
-        num_splits=int(num_splits),
-        partial_index=int(partial_index),
-        partial_phase=str(partial_phase),
-    )
-
-# 从csv中每个partial_index的amotf构建
-def build_partial_amotf_images_from_csv(
-    *,
-    labels_csv: str,
-    out_size: int = 0,
-    m: int = 5,
-    tau: int = 1,
-    spans: Optional[List[int]] = None,
-    max_points: int = 2000,
-    overwrite: bool = False,
-    num_workers: int = 0,
-    num_splits: int = 20,
-    partial_index: int = 1,
-    partial_phase: str = "charge",
-) -> int:
-    if spans is None:
-        spans = [1, 2, 4, 8]
-    rows = load_label_rows(labels_csv)
-    if not rows:
-        LOGGER.error("No rows in labels_csv=%s", labels_csv)
-        return 2
-
-    total = len(rows)
-    ok = 0
-    fail = 0
-    reasons: Dict[str, int] = {}
-
-    payloads: List[Tuple[str, str, int, int, int, List[int], int, bool, int, int, str]] = []
-    for r in rows:
-        op = str(remap_known_root(r["original_path"]))
-        pp = _partial_sample_dir(op, num_splits=int(num_splits), partial_index=int(partial_index), partial_phase=str(partial_phase))
-        payloads.append(
-            (
-                op,
-                pp,
-                int(out_size),
-                int(m),
-                int(tau),
-                list(spans or []),
-                int(max_points),
-                bool(overwrite),
-                int(num_splits),
-                int(partial_index),
-                str(partial_phase),
-            )
-        )
-
-    if num_workers and num_workers > 0:
-        import multiprocessing as mp
-
-        ctx = mp.get_context("spawn")
-        with ctx.Pool(processes=int(num_workers)) as pool:
-            for success, reason in _tqdm(
-                pool.imap(_partial_amotf_worker, payloads),
-                total=total,
-                desc=f"build_partial_amotf_{str(partial_phase)}_p{int(partial_index):02d}",
-            ):
-                if success:
-                    ok += 1
-                else:
-                    fail += 1
-                reasons[reason] = reasons.get(reason, 0) + 1
-    else:
-        for payload in _tqdm(payloads, total=total, desc=f"build_partial_amotf_{str(partial_phase)}_p{int(partial_index):02d}"):
-            success, reason = _partial_amotf_worker(payload)
-            if success:
-                ok += 1
-            else:
-                fail += 1
-            reasons[reason] = reasons.get(reason, 0) + 1
-
-    LOGGER.info(
-        "Partial AMOTF build done. phase=%s partial_index=%d/%d total=%d ok=%d fail=%d",
-        str(partial_phase),
-        int(partial_index),
-        int(num_splits),
-        total,
-        ok,
-        fail,
-    )
-    for k, v in sorted(reasons.items(), key=lambda x: (-x[1], x[0]))[:20]:
-        LOGGER.info("reason_top: %s = %d", k, v)
-    return 0
-
-
 @dataclass
 class SampleRecord:
     sample_id: str
+    matched_cell_id: str
     original_path: str
     dataset_name: str
     assigned_class: str
@@ -1494,7 +1453,12 @@ class SampleRecord:
     amotf_discharge_npz: str
 
 
-def _load_records(labels_csv: str, *, max_points: int = 2000) -> Tuple[List[SampleRecord], Dict[str, int]]:
+def _load_records(
+    labels_csv: str,
+    *,
+    max_points: int = 2000,
+    path_check: str = "fast",
+) -> Tuple[List[SampleRecord], Dict[str, int]]:
     rows = load_label_rows(labels_csv)
     dropped: Dict[str, int] = {}
     out: List[SampleRecord] = []
@@ -1504,7 +1468,10 @@ def _load_records(labels_csv: str, *, max_points: int = 2000) -> Tuple[List[Samp
             dropped["invalid_label"] = dropped.get("invalid_label", 0) + 1
             continue
         op = remap_known_root(str(r.get("original_path", "")).strip())
-        if not op or not os.path.exists(op):
+        if not op:
+            dropped["missing_original_path"] = dropped.get("missing_original_path", 0) + 1
+            continue
+        if str(path_check).strip().lower() == "strict" and (not os.path.exists(op)):
             dropped["missing_original_path"] = dropped.get("missing_original_path", 0) + 1
             continue
         ds = infer_dataset_name_from_original_path(op)
@@ -1517,6 +1484,7 @@ def _load_records(labels_csv: str, *, max_points: int = 2000) -> Tuple[List[Samp
         out.append(
             SampleRecord(
                 sample_id=sid,
+                matched_cell_id=str(r.get("matched_cell_id", "")).strip(),
                 original_path=op,
                 dataset_name=ds,
                 assigned_class=lab,
@@ -1555,7 +1523,7 @@ def _filter_by_input_mode(records: Sequence[SampleRecord], input_mode: str) -> T
 def _make_joint_keys(records: Sequence[SampleRecord]) -> np.ndarray:
     return np.array([f"{r.dataset_name}|{r.assigned_class}" for r in records], dtype=object)
 
-# dinov3 convnext tiny，如果有问题，则用convnext tiny
+
 def _build_backbone(hf_model_id: str, hf_local_only: bool, allow_fallback_backbone: bool):
     try:
         from transformers import AutoModel
@@ -1768,15 +1736,22 @@ class DualImageDataset:
         *,
         npz_norm: str = "log1p_minmax",
         npz_global_max_log: float = 10.0,
+        input_channels_hint: Optional[int] = None,
+        npz_bytes_cache: Optional[Dict[str, bytes]] = None,
     ):
         self.records = list(records)
         self.input_mode = str(input_mode)
         self.img_size = int(img_size)
         self.npz_norm = str(npz_norm or "log1p_minmax").strip().lower()
         self.npz_global_max_log = float(npz_global_max_log)
+        self.npz_bytes_cache = dict(npz_bytes_cache or {})
 
         self.input_channels = 3
         if self.input_mode in ("amotf_npz", "amotf"):
+            hint = int(input_channels_hint or 0)
+            if hint > 0:
+                self.input_channels = int(hint)
+                return
             if self.records:
                 try:
                     p0 = remap_known_root(self.records[0].amotf_charge_npz)
@@ -1816,8 +1791,13 @@ class DualImageDataset:
     def _load_npz_amotf(self, p: str) -> np.ndarray:
         p = remap_known_root(p)
         try:
-            with np.load(p, allow_pickle=False) as z:
-                a = z["amotf"]
+            payload = self.npz_bytes_cache.get(str(p)) if isinstance(getattr(self, "npz_bytes_cache", None), dict) else None
+            if payload is not None:
+                with np.load(io.BytesIO(payload), allow_pickle=False) as z:
+                    a = z["amotf"]
+            else:
+                with _open_binary_read_noatime(p) as f, np.load(f, allow_pickle=False) as z:
+                    a = z["amotf"]
         except Exception as e:
             raise ValueError(f"Failed to load amotf npz: {p} err={e}") from e
         a = np.asarray(a, dtype=np.float32)
@@ -1985,7 +1965,7 @@ def _build_model(
     feat = Feat(backbone)
 
     with torch.no_grad():
-        # Use the same device as the backbone's parameters to avoid CPU/GPU mismatch
+
         try:
             first_param = next(backbone.parameters())
             bb_dev = first_param.device
@@ -2049,9 +2029,9 @@ def _eval_probs(model, loader, device: str) -> Tuple[np.ndarray, np.ndarray]:
     probs: List[np.ndarray] = []
     with torch.no_grad():
         for (xc, xd), y in loader:
-            xc = xc.to(device, non_blocking=True)
-            xd = xd.to(device, non_blocking=True)
-            y = y.to(device, non_blocking=True)
+            xc = xc.to(device, non_blocking=False)
+            xd = xd.to(device, non_blocking=False)
+            y = y.to(device, non_blocking=False)
             logits = model((xc, xd))
             p = torch.softmax(logits, dim=1).detach().cpu().numpy()
             ys.append(y.detach().cpu().numpy())
@@ -2061,13 +2041,38 @@ def _eval_probs(model, loader, device: str) -> Tuple[np.ndarray, np.ndarray]:
     return y_true, y_prob
 
 
+def _eval_probs_limited(model, loader, device: str, *, max_batches: int) -> Tuple[np.ndarray, np.ndarray, int]:
+    import torch
+
+    model.eval()
+    ys: List[np.ndarray] = []
+    probs: List[np.ndarray] = []
+    seen_batches = 0
+    limit = int(max_batches) if int(max_batches) > 0 else 1
+    with torch.no_grad():
+        for (xc, xd), y in loader:
+            xc = xc.to(device, non_blocking=False)
+            xd = xd.to(device, non_blocking=False)
+            y = y.to(device, non_blocking=False)
+            logits = model((xc, xd))
+            p = torch.softmax(logits, dim=1).detach().cpu().numpy()
+            ys.append(y.detach().cpu().numpy())
+            probs.append(p)
+            seen_batches += 1
+            if int(seen_batches) >= int(limit):
+                break
+    y_true = np.concatenate(ys, axis=0) if ys else np.zeros((0,), dtype=int)
+    y_prob = np.concatenate(probs, axis=0) if probs else np.zeros((0, 3), dtype=float)
+    return y_true, y_prob, int(seen_batches)
+
+
 def _metrics_from_probs(y_true: np.ndarray, y_prob: np.ndarray) -> Dict[str, Any]:
     sk = _try_import_sklearn()
     if sk is None:
         raise RuntimeError("sklearn is required")
     _, _, accuracy_score, confusion_matrix, f1_score = sk
 
-    # Import additional metrics locally
+
     try:
         from sklearn.metrics import precision_recall_fscore_support, precision_score, recall_score, roc_auc_score, cohen_kappa_score, average_precision_score
         from sklearn.preprocessing import label_binarize
@@ -2098,7 +2103,7 @@ def _metrics_from_probs(y_true: np.ndarray, y_prob: np.ndarray) -> Dict[str, Any
     y_prob = np.asarray(y_prob, dtype=float)
     y_pred = np.argmax(y_prob, axis=1)
 
-    # Basic metrics
+
     acc = float(accuracy_score(y_true, y_pred))
     macro_f1 = float(f1_score(y_true, y_pred, average="macro"))
     weighted_f1 = float(f1_score(y_true, y_pred, average="weighted"))
@@ -2115,7 +2120,7 @@ def _metrics_from_probs(y_true: np.ndarray, y_prob: np.ndarray) -> Dict[str, Any
 
     cm = confusion_matrix(y_true, y_pred, labels=[0, 1, 2]).astype(int).tolist()
 
-    # ROC-AUC and AUPRC (macro/weighted) with OVR; guard against degenerate cases
+
     try:
         y_true_bin = label_binarize(y_true, classes=[0, 1, 2])
         roc_auc_macro = float(roc_auc_score(y_true_bin, y_prob, multi_class="ovr", average="macro"))
@@ -2259,7 +2264,7 @@ def _write_overall_class_distribution_csv(path: Path, counts: Sequence[int], rat
 
 
 def _write_split_class_distribution_csv(path: Path, split_map: Dict[str, Tuple[Sequence[int], Sequence[float], int]]) -> None:
-    # One row per split with counts and ratios for A/B/C
+
     rows: List[Dict[str, Any]] = []
     for split, (cnt, rat, total) in split_map.items():
         row: Dict[str, Any] = {
@@ -2273,7 +2278,7 @@ def _write_split_class_distribution_csv(path: Path, split_map: Dict[str, Tuple[S
         rows.append(row)
     _write_csv(rows, path)
 
-# 基于dino训练soh分类器
+
 def train_dino_soh_classifier(
     *,
     labels_csv: str,
@@ -2317,8 +2322,22 @@ def train_dino_soh_classifier(
     allow_fallback_backbone: bool,
     hf_model_id: str,
     hf_local_only: bool,
+    grad_clip_norm: float = 0.0,
     group_by_sample_id: bool = False,
+    allow_cell_overlap: bool = False,
     use_class_weights: bool = False,
+    quick_judge: bool = False,
+    quick_judge_train_batches: int = 1,
+    quick_judge_eval_batches: int = 1,
+    npz_cache_mode: str = "auto",
+    npz_cache_scope: str = "all",
+    save_last_mode: str = "every_epoch",
+    best_checkpoint_mode: str = "immediate",
+    artifact_mode: str = "full",
+    stability_mode: bool = False,
+    path_check: str = "fast",
+    input_check: str = "fast",
+    log_interval_batches: int = 0,
     **_: Any,
 ) -> int:
     StratifiedKFold, StratifiedShuffleSplit, _, _, _ = _ensure_sklearn()
@@ -2331,7 +2350,9 @@ def train_dino_soh_classifier(
     from torch.utils.data import DataLoader, Subset
 
     split_indices_json = remap_known_root(str(split_indices_json or "").strip())
-    exclude_samples_txt = str(exclude_samples_txt or "").strip() or _default_exclude_samples_txt()
+    exclude_samples_txt = str(exclude_samples_txt or "").strip()
+    if (not exclude_samples_txt) and (not split_indices_json):
+        exclude_samples_txt = _default_exclude_samples_txt()
 
     if not run_name:
         run_name = _now_run_name()
@@ -2346,10 +2367,27 @@ def train_dino_soh_classifier(
     LOGGER.info("exclude_samples_txt=%s", remap_known_root(str(exclude_samples_txt)))
 
     LOGGER.info("step=load_records")
-    records_all, dropped0 = _load_records(labels_csv, max_points=int(max_points))
+    records_all, dropped0 = _load_records(labels_csv, max_points=int(max_points), path_check=str(path_check))
 
     LOGGER.info("step=filter_by_input_mode")
-    records, dropped1 = _filter_by_input_mode(records_all, input_mode=input_mode)
+    if split_indices_json and input_mode in ("amotf_npz", "amotf"):
+        records = list(records_all)
+        dropped1 = {}
+        LOGGER.info(
+            "filter_by_input_mode_fastpath enabled=1 reason=external_split_npz records=%d",
+            int(len(records)),
+        )
+    else:
+        if input_mode in ("amotf_npz", "amotf") and str(input_check).strip().lower() in ("fast", "off"):
+            records = list(records_all)
+            dropped1 = {}
+            LOGGER.info(
+                "filter_by_input_mode_fastpath enabled=1 reason=input_check=%s records=%d",
+                str(input_check),
+                int(len(records)),
+            )
+        else:
+            records, dropped1 = _filter_by_input_mode(records_all, input_mode=input_mode)
 
     records_before_exclude = list(records)
     excluded_keys: set = set()
@@ -2381,6 +2419,19 @@ def train_dino_soh_classifier(
     if len(records) < 20:
         LOGGER.error("Too few usable samples after filtering: %d", len(records))
         LOGGER.error("Dropped summary: %s", dropped)
+        return 2
+
+    has_cell_ids = any(rr.matched_cell_id for rr in records)
+    if has_cell_ids and not all(rr.matched_cell_id for rr in records):
+        LOGGER.error("Some records have no matched_cell_id; cell-disjoint validation is impossible")
+        return 2
+    if has_cell_ids and not split_indices_json and not allow_cell_overlap:
+        LOGGER.error(
+            "The default cycle-level k-fold split shares cells across subsets. "
+            "Generate cell-disjoint indices with Model_Codes/create_cell_disjoint_splits.py "
+            "and pass each fold via --split_indices_json. "
+            "Use --allow_cell_overlap only to reproduce an explicitly historical cycle-level run."
+        )
         return 2
 
     LOGGER.info("input_mode=%s samples=%d", input_mode, len(records))
@@ -2441,6 +2492,89 @@ def train_dino_soh_classifier(
 
     LOGGER.info("device=%s backbone=%s", device, bb_name if bb_name else "(per-fold)")
 
+    npz_preflight: Optional[Dict[str, Any]] = None
+    if input_mode in ("amotf_npz", "amotf") and str(input_check).strip().lower() not in ("off", "0", "false", "none", "skip"):
+        try:
+            npz_preflight_max_records = 8 if split_indices_json else 64
+            npz_preflight = _validate_npz_tensor_consistency(
+                records,
+                key="amotf",
+                charge_attr="amotf_charge_npz",
+                discharge_attr="amotf_discharge_npz",
+                max_records=int(npz_preflight_max_records),
+            )
+            LOGGER.info(
+                "npz_preflight_ok input_mode=%s samples_checked=%d samples_total=%d sample_stride=%d max_records=%d input_channels=%d example_shape=%s",
+                str(input_mode),
+                int(npz_preflight.get("samples_checked", 0)),
+                int(npz_preflight.get("samples_total", 0)),
+                int(npz_preflight.get("sample_stride", 0)),
+                int(npz_preflight_max_records),
+                int(npz_preflight.get("input_channels", 3)),
+                npz_preflight.get("example_shape"),
+            )
+        except Exception as e:
+            LOGGER.error("npz_preflight_failed input_mode=%s err=%s", str(input_mode), e)
+            return 2
+
+    npz_cache_mode_eff = str(npz_cache_mode or "auto").strip().lower()
+    npz_cache_scope_eff = str(npz_cache_scope or "all").strip().lower()
+    save_last_mode_eff = str(save_last_mode or "every_epoch").strip().lower()
+    best_checkpoint_mode_eff = str(best_checkpoint_mode or "immediate").strip().lower()
+    artifact_mode_eff = str(artifact_mode or "full").strip().lower()
+
+
+
+    if bool(stability_mode) and str(npz_cache_mode_eff) == "auto":
+        npz_cache_mode_eff = "none"
+    if bool(stability_mode):
+        if npz_cache_scope_eff == "all":
+            npz_cache_scope_eff = "phase_staged"
+        if save_last_mode_eff == "every_epoch":
+            save_last_mode_eff = "final_only"
+        if best_checkpoint_mode_eff == "immediate":
+            best_checkpoint_mode_eff = "final_only"
+        if artifact_mode_eff == "full":
+            artifact_mode_eff = "minimal"
+    if npz_cache_mode_eff not in ("auto", "none", "bytes"):
+        LOGGER.error("invalid npz_cache_mode=%s", str(npz_cache_mode))
+        return 2
+    if npz_cache_scope_eff not in ("all", "fold_used", "phase_staged"):
+        LOGGER.error("invalid npz_cache_scope=%s", str(npz_cache_scope))
+        return 2
+    if save_last_mode_eff not in ("every_epoch", "final_only", "off"):
+        LOGGER.error("invalid save_last_mode=%s", str(save_last_mode))
+        return 2
+    if best_checkpoint_mode_eff not in ("immediate", "final_only"):
+        LOGGER.error("invalid best_checkpoint_mode=%s", str(best_checkpoint_mode))
+        return 2
+    if artifact_mode_eff not in ("full", "minimal"):
+        LOGGER.error("invalid artifact_mode=%s", str(artifact_mode))
+        return 2
+    npz_bytes_cache: Optional[Dict[str, bytes]] = None
+    if input_mode in ("amotf_npz", "amotf"):
+        cache_enabled = bool(npz_cache_mode_eff == "bytes" or npz_cache_mode_eff == "auto")
+        LOGGER.info(
+            "npz_cache_mode=%s scope=%s enabled=%s stability_mode=%s save_last_mode=%s best_checkpoint_mode=%s artifact_mode=%s",
+            str(npz_cache_mode_eff),
+            str(npz_cache_scope_eff),
+            bool(cache_enabled),
+            bool(stability_mode),
+            str(save_last_mode_eff),
+            str(best_checkpoint_mode_eff),
+            str(artifact_mode_eff),
+        )
+        if cache_enabled and npz_cache_scope_eff == "all":
+            try:
+                npz_bytes_cache = _build_npz_bytes_cache(
+                    records,
+                    charge_attr="amotf_charge_npz",
+                    discharge_attr="amotf_discharge_npz",
+                )
+            except Exception as e:
+                LOGGER.error("npz_bytes_cache_failed input_mode=%s err=%s", str(input_mode), e)
+                return 2
+
     with open(run_dir / "metadata.json", "w", encoding="utf-8") as f:
         json.dump(
             {
@@ -2453,9 +2587,11 @@ def train_dino_soh_classifier(
                 "seed": int(seed),
                 "img_size": int(img_size),
                 "batch_size": int(batch_size),
+                "num_workers": int(num_workers),
                 "epochs": int(epochs),
                 "lr": float(lr),
                 "weight_decay": float(weight_decay),
+                "grad_clip_norm": float(grad_clip_norm),
                 "lr_scheduler": str(lr_scheduler),
                 "lr_warmup_ratio": float(lr_warmup_ratio),
                 "lr_min": float(lr_min),
@@ -2467,12 +2603,22 @@ def train_dino_soh_classifier(
                 "metric_for_best": metric_for_best,
                 "confidence_gap_threshold": float(confidence_gap_threshold),
                 "finetune_backbone": bool(finetune_backbone_effective),
+                "use_class_weights": bool(use_class_weights),
+                "hf_model_id": str(hf_model_id),
+                "hf_local_only": bool(hf_local_only),
                 "chan_proj": str(chan_proj),
                 "chan_hidden": int(chan_hidden),
                 "chan_norm": str(chan_norm),
                 "chan_dropout": float(chan_dropout),
                 "npz_norm": str(npz_norm),
                 "npz_global_max_log": float(npz_global_max_log),
+                "npz_cache_mode": str(npz_cache_mode_eff),
+                "npz_cache_scope": str(npz_cache_scope_eff),
+                "npz_bytes_cache_files": int(len(npz_bytes_cache or {})),
+                "save_last_mode": str(save_last_mode_eff),
+                "best_checkpoint_mode": str(best_checkpoint_mode_eff),
+                "artifact_mode": str(artifact_mode_eff),
+                "stability_mode": bool(stability_mode),
                 "use_lora": bool(use_lora),
                 "lora_backend": str(lora_backend),
                 "lora_r": int(lora_r),
@@ -2482,6 +2628,7 @@ def train_dino_soh_classifier(
                 "backbone": bb_name if bb_name else "per-fold",
                 "dropped": dropped,
                 "runtime_manifest": runtime_manifest,
+                "log_interval_batches": int(log_interval_batches),
             },
             f,
             ensure_ascii=False,
@@ -2496,13 +2643,17 @@ def train_dino_soh_classifier(
         img_size=int(img_size),
         npz_norm=str(npz_norm),
         npz_global_max_log=float(npz_global_max_log),
+        input_channels_hint=int(npz_preflight.get("input_channels", 0)) if npz_preflight is not None else 0,
+        npz_bytes_cache=npz_bytes_cache,
     )
-    ds_in_ch = int(getattr(ds, "input_channels", 3))
+    ds_in_ch = int(npz_preflight.get("input_channels", 3)) if npz_preflight is not None else int(getattr(ds, "input_channels", 3))
+    ds.input_channels = int(ds_in_ch)
 
-    # Write overall class distribution for this method and run
+
     counts_all, ratios_all, total_all = _class_counts_from_all(records)
-    _write_overall_class_distribution_csv(run_dir / "class_distribution_overall.csv", counts_all, ratios_all)
     ratios_map_all = {INV_LABEL.get(i, str(i)): float(ratios_all[i]) for i in range(len(ratios_all))}
+    if str(artifact_mode_eff) == "full":
+        _write_overall_class_distribution_csv(run_dir / "class_distribution_overall.csv", counts_all, ratios_all)
     LOGGER.info(
         "overall_class_distribution total=%d counts=%s ratios=%s",
         total_all,
@@ -2522,6 +2673,20 @@ def train_dino_soh_classifier(
         if not os.path.exists(split_indices_json):
             LOGGER.error("split_indices_json not found: %s", split_indices_json)
             return 2
+        split_manifest = Path(split_indices_json).parent.parent / "manifest.json"
+        if split_manifest.is_file():
+            with open(split_manifest, "r", encoding="utf-8") as f:
+                expected_sha256 = str(json.load(f).get("labels_sha256", ""))
+            if expected_sha256:
+                with open(labels_csv, "rb") as f:
+                    actual_sha256 = hashlib.sha256(f.read()).hexdigest()
+                if actual_sha256 != expected_sha256:
+                    LOGGER.error(
+                        "Cell-disjoint split labels SHA-256 mismatch: expected=%s actual=%s",
+                        expected_sha256,
+                        actual_sha256,
+                    )
+                    return 2
         with open(split_indices_json, "r", encoding="utf-8") as f:
             d = json.load(f)
         try:
@@ -2650,6 +2815,19 @@ def train_dino_soh_classifier(
             tr_idx = trainval_idx[tr_sub]
             va_idx = trainval_idx[va_sub]
 
+        split_indices = [tr_idx.tolist(), va_idx.tolist(), test_idx.tolist()]
+        combined_indices = [index for subset in split_indices for index in subset]
+        if len(combined_indices) != len(records) or set(combined_indices) != set(range(len(records))):
+            LOGGER.error("fold=%d split indices do not cover every retained record exactly once", int(fold_id))
+            return 2
+        if has_cell_ids:
+            cell_sets = [{records[index].matched_cell_id for index in subset} for subset in split_indices]
+            overlaps = [len(cell_sets[i] & cell_sets[j]) for i, j in ((0, 1), (0, 2), (1, 2))]
+            LOGGER.info("fold=%d cell_counts=%s cell_overlap_train_val_test=%s", int(fold_id), [len(s) for s in cell_sets], overlaps)
+            if any(overlaps) and not allow_cell_overlap:
+                LOGGER.error("fold=%d cell IDs overlap across train, validation, or test", int(fold_id))
+                return 2
+
         fold_dir = run_dir / f"fold_{fold_id}"
         _ensure_dir(fold_dir)
         with open(fold_dir / "split_indices.json", "w", encoding="utf-8") as f:
@@ -2660,18 +2838,19 @@ def train_dino_soh_classifier(
                 indent=2,
             )
 
-        # Per-split class distributions for this fold
+
         cnt_tr, rat_tr, tot_tr = _class_counts_from_indices(records, tr_idx.tolist())
         cnt_va, rat_va, tot_va = _class_counts_from_indices(records, va_idx.tolist())
         cnt_te, rat_te, tot_te = _class_counts_from_indices(records, test_idx.tolist())
-        _write_split_class_distribution_csv(
-            fold_dir / "class_distribution_splits.csv",
-            {
-                "train": (cnt_tr, rat_tr, tot_tr),
-                "val": (cnt_va, rat_va, tot_va),
-                "test": (cnt_te, rat_te, tot_te),
-            },
-        )
+        if str(artifact_mode_eff) == "full":
+            _write_split_class_distribution_csv(
+                fold_dir / "class_distribution_splits.csv",
+                {
+                    "train": (cnt_tr, rat_tr, tot_tr),
+                    "val": (cnt_va, rat_va, tot_va),
+                    "test": (cnt_te, rat_te, tot_te),
+                },
+            )
         LOGGER.info(
             "fold=%d split_distributions train=%s val=%s test=%s",
             fold_id,
@@ -2680,18 +2859,52 @@ def train_dino_soh_classifier(
             {"total": tot_te, "counts": _counts_to_label_dict(cnt_te), "ratios": {INV_LABEL.get(i, str(i)): float(rat_te[i]) for i in range(len(rat_te))}},
         )
 
+        fold_npz_cache: Optional[Dict[str, bytes]] = None
+        val_cache_prepared = False
+        test_cache_prepared = False
+        if input_mode in ("amotf_npz", "amotf") and bool(cache_enabled):
+            if str(npz_cache_scope_eff) == "fold_used":
+                used_idx = sorted(set(tr_idx.tolist()) | set(va_idx.tolist()) | set(test_idx.tolist()))
+                fold_npz_cache = _build_npz_bytes_cache_for_indices(
+                    records,
+                    used_idx,
+                    charge_attr="amotf_charge_npz",
+                    discharge_attr="amotf_discharge_npz",
+                )
+                ds.npz_bytes_cache = dict(fold_npz_cache)
+                val_cache_prepared = True
+                test_cache_prepared = True
+                LOGGER.info("fold=%d stage=npz_fold_cache_ready files=%d", int(fold_id), int(len(fold_npz_cache)))
+            elif str(npz_cache_scope_eff) == "phase_staged":
+                fold_npz_cache = _build_npz_bytes_cache_for_indices(
+                    records,
+                    tr_idx.tolist(),
+                    charge_attr="amotf_charge_npz",
+                    discharge_attr="amotf_discharge_npz",
+                )
+                ds.npz_bytes_cache = dict(fold_npz_cache)
+                LOGGER.info("fold=%d stage=npz_phase_cache_train_ready files=%d", int(fold_id), int(len(fold_npz_cache)))
+            else:
+                fold_npz_cache = dict(getattr(ds, "npz_bytes_cache", {}) or {})
+                ds.npz_bytes_cache = dict(fold_npz_cache)
+                val_cache_prepared = True
+                test_cache_prepared = True
+
         fold_seed = int(seed) + int(fold_id) * 10000
         train_loader = DataLoader(Subset(ds, tr_idx.tolist()), batch_size=int(batch_size), shuffle=True, **_make_loader_kwargs(torch, seed=fold_seed + 1, num_workers=int(num_workers)))
         val_loader = DataLoader(Subset(ds, va_idx.tolist()), batch_size=int(batch_size), shuffle=False, **_make_loader_kwargs(torch, seed=fold_seed + 2, num_workers=int(num_workers)))
         test_loader = DataLoader(Subset(ds, test_idx.tolist()), batch_size=int(batch_size), shuffle=False, **_make_loader_kwargs(torch, seed=fold_seed + 3, num_workers=int(num_workers)))
+        LOGGER.info("fold=%d stage=dataloaders_ready train_batches=%d val_batches=%d test_batches=%d", int(fold_id), int(len(train_loader)), int(len(val_loader)), int(len(test_loader)))
 
         if finetune_backbone_effective or use_lora:
+            LOGGER.info("fold=%d stage=build_backbone_start finetune_backbone=%s use_lora=%s hf_model_id=%s hf_local_only=%s", int(fold_id), bool(finetune_backbone_effective), bool(use_lora), str(hf_model_id), bool(hf_local_only))
             bb, bb_name_local = _build_backbone(
                 hf_model_id=hf_model_id,
                 hf_local_only=hf_local_only,
                 allow_fallback_backbone=allow_fallback_backbone,
             )
             bb.eval()
+            LOGGER.info("fold=%d stage=build_backbone_done backbone=%s", int(fold_id), str(bb_name_local))
             if use_lora:
                 backend = str(lora_backend)
                 if backend == "auto":
@@ -2737,7 +2950,9 @@ def train_dino_soh_classifier(
         else:
             bb = bb_shared
             bb_name_local = bb_name
+            LOGGER.info("fold=%d stage=use_shared_backbone backbone=%s", int(fold_id), str(bb_name_local))
 
+        LOGGER.info("fold=%d stage=build_model_start input_channels=%d img_size=%d fusion=%s", int(fold_id), int(ds_in_ch), int(img_size), str(fusion))
         model = _build_model(
             bb,
             fusion=fusion,
@@ -2750,7 +2965,9 @@ def train_dino_soh_classifier(
             img_size=int(img_size),
             input_channels=ds_in_ch,
         )
+        LOGGER.info("fold=%d stage=build_model_done", int(fold_id))
         model.to(device)
+        LOGGER.info("fold=%d stage=model_to_device_done device=%s", int(fold_id), str(device))
 
         base_lr = float(lr)
         bb_mult = float(backbone_lr_mult)
@@ -2776,6 +2993,7 @@ def train_dino_soh_classifier(
         else:
             params = [p for p in model.parameters() if p.requires_grad]
             opt = optim.AdamW(params, lr=float(base_lr), weight_decay=float(weight_decay))
+        LOGGER.info("fold=%d stage=optimizer_ready param_groups=%d", int(fold_id), int(len(opt.param_groups)))
 
         sched_name = str(lr_scheduler or "none").strip().lower()
         sched = None
@@ -2844,6 +3062,7 @@ def train_dino_soh_classifier(
             sched_step_per_batch = False
         else:
             raise ValueError(f"Unknown lr_scheduler={lr_scheduler!r}. Choose from none/cosine/cosine_warmup/onecycle/plateau")
+        LOGGER.info("fold=%d stage=scheduler_ready scheduler=%s step_per_batch=%s", int(fold_id), str(sched_name), bool(sched_step_per_batch))
 
         crit = None
         if bool(use_class_weights):
@@ -2854,19 +3073,73 @@ def train_dino_soh_classifier(
             crit = nn.CrossEntropyLoss(weight=torch.tensor(w, dtype=torch.float32, device=device))
         else:
             crit = nn.CrossEntropyLoss()
+        LOGGER.info("fold=%d stage=criterion_ready use_class_weights=%s", int(fold_id), bool(use_class_weights))
+
+        checkpoint_config = {
+            "labels_sha256": hashlib.sha256(Path(labels_csv).read_bytes()).hexdigest(),
+            "split_sha256": hashlib.sha256(Path(split_indices_json).read_bytes()).hexdigest() if split_indices_json else "",
+            "exclude_samples_sha256": hashlib.sha256(Path(exclude_samples_txt).read_bytes()).hexdigest() if exclude_samples_txt and Path(exclude_samples_txt).is_file() else "",
+            "input_mode": input_mode,
+            "max_points": int(max_points),
+            "seed": int(seed),
+            "img_size": int(img_size),
+            "batch_size": int(batch_size),
+            "num_workers": int(num_workers),
+            "epochs": int(epochs),
+            "lr": float(lr),
+            "weight_decay": float(weight_decay),
+            "grad_clip_norm": float(grad_clip_norm),
+            "lr_scheduler": sched_name,
+            "lr_warmup_ratio": float(lr_warmup_ratio),
+            "lr_min": float(lr_min),
+            "backbone_lr_mult": float(backbone_lr_mult),
+            "fusion": fusion,
+            "metric_for_best": metric_for_best,
+            "val_ratio": float(val_ratio),
+            "finetune_backbone": bool(finetune_backbone_effective),
+            "use_class_weights": bool(use_class_weights),
+            "use_lora": bool(use_lora),
+            "lora_backend": str(lora_backend),
+            "lora_r": int(lora_r),
+            "lora_alpha": float(lora_alpha),
+            "lora_dropout": float(lora_dropout),
+            "lora_targets": str(lora_targets),
+            "chan_proj": str(chan_proj),
+            "chan_hidden": int(chan_hidden),
+            "chan_norm": str(chan_norm),
+            "chan_dropout": float(chan_dropout),
+            "npz_norm": str(npz_norm),
+            "npz_global_max_log": float(npz_global_max_log),
+            "hf_model_id": str(hf_model_id),
+            "hf_local_only": bool(hf_local_only),
+        }
+        config_fingerprint = hashlib.sha256(json.dumps(checkpoint_config, sort_keys=True).encode("utf-8")).hexdigest()
 
         best_score = -1e9
         best_epoch = -1
         start_epoch = 0
+        last_completed_epoch = -1
+        best_state_cpu: Optional[Dict[str, Any]] = None
         best_pt_path = fold_dir / "best.pt"
         last_pt_path = fold_dir / "last.pt"
-        if last_pt_path.is_file():
+        quick_judge_enabled = bool(quick_judge)
+        quick_judge_train_batches_eff = max(1, int(quick_judge_train_batches))
+        quick_judge_eval_batches_eff = max(1, int(quick_judge_eval_batches))
+        quick_judge_report_path = fold_dir / "quick_judge_report.json"
+        quick_judge_ckpt_path = fold_dir / "quick_judge_last.pt"
+        if (not bool(quick_judge_enabled)) and (not bool(stability_mode)) and last_pt_path.is_file():
             try:
                 resume_payload = torch.load(str(last_pt_path), map_location="cpu", weights_only=False)
             except Exception:
                 LOGGER.exception("fold=%d stage=resume_load_failed path=%s", int(fold_id), str(last_pt_path))
                 resume_payload = None
             if isinstance(resume_payload, dict):
+                saved_fingerprint = str(resume_payload.get("config_fingerprint", ""))
+                if saved_fingerprint and saved_fingerprint != config_fingerprint:
+                    LOGGER.error("fold=%d stage=resume_config_mismatch saved=%s current=%s", int(fold_id), saved_fingerprint, config_fingerprint)
+                    return 2
+                if not saved_fingerprint:
+                    LOGGER.warning("fold=%d stage=resume_legacy_checkpoint_without_config_fingerprint", int(fold_id))
                 ckpt_epoch = int(resume_payload.get("epoch", -1))
                 ckpt_input_channels = int(resume_payload.get("input_channels", ds_in_ch))
                 ckpt_target_epochs = int(resume_payload.get("epochs", epochs))
@@ -2892,6 +3165,9 @@ def train_dino_soh_classifier(
                         opt.load_state_dict(resume_payload["optimizer"])
                         if sched is not None and resume_payload.get("scheduler") is not None:
                             sched.load_state_dict(resume_payload["scheduler"])
+                        rng_state = resume_payload.get("rng_state")
+                        if isinstance(rng_state, dict):
+                            _restore_training_rng_state(torch, train_loader, rng_state)
                         best_score = float(resume_payload.get("best_score", -1e9))
                         best_epoch = int(resume_payload.get("best_epoch", -1))
                         start_epoch = max(0, int(ckpt_epoch) + 1)
@@ -2909,25 +3185,199 @@ def train_dino_soh_classifier(
                         best_score = -1e9
                         best_epoch = -1
                         start_epoch = 0
+        if bool(quick_judge_enabled):
+            quick_judge_report: Dict[str, Any] = {
+                "status": "running",
+                "fold": int(fold_id),
+                "input_mode": str(input_mode),
+                "epochs_requested": int(epochs),
+                "train_batches_requested": int(quick_judge_train_batches_eff),
+                "eval_batches_requested": int(quick_judge_eval_batches_eff),
+                "train_loader_batches": int(len(train_loader)),
+                "val_loader_batches": int(len(val_loader)),
+                "test_loader_batches": int(len(test_loader)),
+                "device": str(device),
+                "input_channels": int(ds_in_ch),
+                "run_dir": str(run_dir),
+                "fold_dir": str(fold_dir),
+            }
+            try:
+                LOGGER.info(
+                    "fold=%d stage=quick_judge_start train_batches=%d eval_batches=%d",
+                    int(fold_id),
+                    int(quick_judge_train_batches_eff),
+                    int(quick_judge_eval_batches_eff),
+                )
+                model.train(True)
+                loss_sum = 0.0
+                n = 0
+                train_batches_seen = 0
+                for batch_idx, ((xc, xd), yy) in enumerate(train_loader):
+                    train_batches_seen += 1
+                    LOGGER.info(
+                        "fold=%d stage=quick_judge_train_batch_loaded batch=%d charge_shape=%s discharge_shape=%s label_shape=%s",
+                        int(fold_id),
+                        int(batch_idx),
+                        list(xc.shape),
+                        list(xd.shape),
+                        list(yy.shape),
+                    )
+                    xc = xc.to(device, non_blocking=False)
+                    xd = xd.to(device, non_blocking=False)
+                    yy = yy.to(device, non_blocking=False)
+                    LOGGER.info("fold=%d stage=quick_judge_train_batch_device_done batch=%d", int(fold_id), int(batch_idx))
+                    opt.zero_grad(set_to_none=True)
+                    logits = model((xc, xd))
+                    loss = crit(logits, yy)
+                    LOGGER.info(
+                        "fold=%d stage=quick_judge_train_batch_forward_done batch=%d loss=%.6f",
+                        int(fold_id),
+                        int(batch_idx),
+                        float(loss.item()),
+                    )
+                    loss.backward()
+                    LOGGER.info("fold=%d stage=quick_judge_train_batch_backward_done batch=%d", int(fold_id), int(batch_idx))
+                    opt.step()
+                    if sched is not None and bool(sched_step_per_batch):
+                        sched.step()
+                    LOGGER.info("fold=%d stage=quick_judge_train_batch_step_done batch=%d", int(fold_id), int(batch_idx))
+                    bsz = int(yy.size(0))
+                    loss_sum += float(loss.item()) * bsz
+                    n += bsz
+                    if int(train_batches_seen) >= int(quick_judge_train_batches_eff):
+                        break
+
+                if input_mode in ("amotf_npz", "amotf") and bool(cache_enabled) and str(npz_cache_scope_eff) == "phase_staged" and (not bool(val_cache_prepared)):
+                    fold_npz_cache = _extend_npz_bytes_cache_for_indices(
+                        fold_npz_cache,
+                        records,
+                        va_idx.tolist(),
+                        charge_attr="amotf_charge_npz",
+                        discharge_attr="amotf_discharge_npz",
+                        log_prefix=f"fold={int(fold_id)} stage=quick_judge_npz_phase_cache_val_ready",
+                    )
+                    ds.npz_bytes_cache = dict(fold_npz_cache or {})
+                    val_cache_prepared = True
+
+                yq_true, yq_prob, eval_batches_seen = _eval_probs_limited(
+                    model,
+                    val_loader,
+                    device,
+                    max_batches=int(quick_judge_eval_batches_eff),
+                )
+                mv_quick = _metrics_from_probs(yq_true, yq_prob)
+                LOGGER.info(
+                    "fold=%d stage=quick_judge_eval_done batches=%d val_acc=%.4f val_macro_f1=%.4f",
+                    int(fold_id),
+                    int(eval_batches_seen),
+                    float(mv_quick.get("acc", 0.0)),
+                    float(mv_quick.get("macro_f1", 0.0)),
+                )
+                _save_torch_checkpoint_atomic(
+                    quick_judge_ckpt_path,
+                    {
+                        "epoch": -1,
+                        "epochs": int(epochs),
+                        "model": _state_dict_to_cpu(model.state_dict()),
+                        "optimizer": opt.state_dict(),
+                        "scheduler": sched.state_dict() if sched is not None else None,
+                        "best_epoch": int(best_epoch),
+                        "best_score": float(best_score),
+                        "input_channels": int(ds_in_ch),
+                        "quick_judge": True,
+                    },
+                )
+                probe_payload = torch.load(str(quick_judge_ckpt_path), map_location="cpu", weights_only=False)
+                if not isinstance(probe_payload, dict) or not isinstance(probe_payload.get("model"), dict):
+                    raise RuntimeError(f"quick_judge checkpoint unreadable: {quick_judge_ckpt_path}")
+                quick_judge_report.update(
+                    {
+                        "status": "pass",
+                        "train_batches_seen": int(train_batches_seen),
+                        "eval_batches_seen": int(eval_batches_seen),
+                        "train_loss": float(loss_sum / max(1, n)),
+                        "val_acc": float(mv_quick.get("acc", 0.0)),
+                        "val_macro_f1": float(mv_quick.get("macro_f1", 0.0)),
+                        "checkpoint_path": str(quick_judge_ckpt_path),
+                        "report_path": str(quick_judge_report_path),
+                    }
+                )
+                with open(quick_judge_report_path, "w", encoding="utf-8") as f:
+                    json.dump(quick_judge_report, f, ensure_ascii=False, indent=2)
+                LOGGER.info(
+                    "fold=%d stage=quick_judge_pass report=%s checkpoint=%s",
+                    int(fold_id),
+                    str(quick_judge_report_path),
+                    str(quick_judge_ckpt_path),
+                )
+                return 0
+            except Exception as e:
+                quick_judge_report.update(
+                    {
+                        "status": "fail",
+                        "error": str(e),
+                        "traceback": traceback.format_exc(),
+                        "report_path": str(quick_judge_report_path),
+                    }
+                )
+                try:
+                    with open(quick_judge_report_path, "w", encoding="utf-8") as f:
+                        json.dump(quick_judge_report, f, ensure_ascii=False, indent=2)
+                except Exception:
+                    LOGGER.exception("fold=%d stage=quick_judge_report_write_failed path=%s", int(fold_id), str(quick_judge_report_path))
+                LOGGER.exception("fold=%d stage=quick_judge_fail report=%s", int(fold_id), str(quick_judge_report_path))
+                return 2
+        LOGGER.info("fold=%d stage=epoch_loop_start epochs=%d", int(fold_id), int(epochs))
+
+        total_train_batches = int(len(train_loader))
+        log_every = int(log_interval_batches)
+        if bool(stability_mode) and log_every <= 0:
+            log_every = 50
 
         for ep in range(int(start_epoch), int(epochs)):
             model.train(True)
             loss_sum = 0.0
             n = 0
-            for (xc, xd), yy in train_loader:
-                xc = xc.to(device, non_blocking=True)
-                xd = xd.to(device, non_blocking=True)
-                yy = yy.to(device, non_blocking=True)
+            for bidx, ((xc, xd), yy) in enumerate(train_loader):
+                xc = xc.to(device, non_blocking=False)
+                xd = xd.to(device, non_blocking=False)
+                yy = yy.to(device, non_blocking=False)
                 opt.zero_grad(set_to_none=True)
                 logits = model((xc, xd))
                 loss = crit(logits, yy)
                 loss.backward()
+                if float(grad_clip_norm) > 0:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=float(grad_clip_norm))
                 opt.step()
                 if sched is not None and bool(sched_step_per_batch):
                     sched.step()
                 bsz = int(yy.size(0))
                 loss_sum += float(loss.item()) * bsz
                 n += bsz
+                if log_every > 0 and ((bidx + 1) % int(log_every) == 0 or (bidx + 1) == total_train_batches):
+                    lrs_mid = [float(pg.get("lr", 0.0)) for pg in opt.param_groups]
+                    lr_mid = float(max(lrs_mid)) if lrs_mid else 0.0
+                    LOGGER.info(
+                        "fold=%d epoch=%d batch=%d/%d train_loss_running=%.6f lr=%.3e",
+                        int(fold_id),
+                        int(ep),
+                        int(bidx + 1),
+                        int(total_train_batches),
+                        float(loss_sum / max(1, n)),
+                        float(lr_mid),
+                    )
+
+            if input_mode in ("amotf_npz", "amotf") and bool(cache_enabled) and str(npz_cache_scope_eff) == "phase_staged" and (not bool(val_cache_prepared)):
+                fold_npz_cache = _extend_npz_bytes_cache_for_indices(
+                    fold_npz_cache,
+                    records,
+                    va_idx.tolist(),
+                    charge_attr="amotf_charge_npz",
+                    discharge_attr="amotf_discharge_npz",
+                    log_prefix=f"fold={int(fold_id)} stage=npz_phase_cache_val_ready",
+                )
+                ds.npz_bytes_cache = dict(fold_npz_cache or {})
+                val_cache_prepared = True
 
             yv_true, yv_prob = _eval_probs(model, val_loader, device)
             mv = _metrics_from_probs(yv_true, yv_prob)
@@ -2957,20 +3407,41 @@ def train_dino_soh_classifier(
             if score > best_score:
                 best_score = score
                 best_epoch = ep
+                best_state_cpu = _state_dict_to_cpu(model.state_dict())
+                if str(best_checkpoint_mode_eff) == "immediate":
+                    _save_torch_checkpoint_atomic(
+                        best_pt_path,
+                        {
+                            "model": dict(best_state_cpu),
+                            "best_epoch": int(best_epoch),
+                            "best_score": float(best_score),
+                            "epoch": int(ep),
+                        },
+                    )
+
+            last_completed_epoch = int(ep)
+            if str(save_last_mode_eff) == "every_epoch":
                 _save_torch_checkpoint_atomic(
-                    best_pt_path,
+                    last_pt_path,
                     {
+                        "epoch": int(ep),
+                        "epochs": int(epochs),
                         "model": _state_dict_to_cpu(model.state_dict()),
+                        "optimizer": opt.state_dict(),
+                        "scheduler": sched.state_dict() if sched is not None else None,
                         "best_epoch": int(best_epoch),
                         "best_score": float(best_score),
-                        "epoch": int(ep),
+                        "input_channels": int(ds_in_ch),
+                        "rng_state": _capture_training_rng_state(torch, train_loader),
+                        "config_fingerprint": config_fingerprint,
                     },
                 )
 
+        if str(save_last_mode_eff) == "final_only" and int(last_completed_epoch) >= 0:
             _save_torch_checkpoint_atomic(
                 last_pt_path,
                 {
-                    "epoch": int(ep),
+                    "epoch": int(last_completed_epoch),
                     "epochs": int(epochs),
                     "model": _state_dict_to_cpu(model.state_dict()),
                     "optimizer": opt.state_dict(),
@@ -2978,10 +3449,14 @@ def train_dino_soh_classifier(
                     "best_epoch": int(best_epoch),
                     "best_score": float(best_score),
                     "input_channels": int(ds_in_ch),
+                    "rng_state": _capture_training_rng_state(torch, train_loader),
+                    "config_fingerprint": config_fingerprint,
                 },
             )
 
-        if best_pt_path.is_file():
+        if best_state_cpu is not None:
+            model.load_state_dict(best_state_cpu)
+        elif best_pt_path.is_file():
             best_payload = torch.load(str(best_pt_path), map_location="cpu", weights_only=False)
             if isinstance(best_payload, dict) and isinstance(best_payload.get("model"), dict):
                 model.load_state_dict(best_payload["model"])
@@ -2992,40 +3467,51 @@ def train_dino_soh_classifier(
         else:
             LOGGER.warning("fold=%d stage=no_checkpoint_found_using_current_model", int(fold_id))
 
+        if input_mode in ("amotf_npz", "amotf") and bool(cache_enabled) and str(npz_cache_scope_eff) == "phase_staged" and (not bool(test_cache_prepared)):
+            fold_npz_cache = _extend_npz_bytes_cache_for_indices(
+                fold_npz_cache,
+                records,
+                test_idx.tolist(),
+                charge_attr="amotf_charge_npz",
+                discharge_attr="amotf_discharge_npz",
+                log_prefix=f"fold={int(fold_id)} stage=npz_phase_cache_test_ready",
+            )
+            ds.npz_bytes_cache = dict(fold_npz_cache or {})
+            test_cache_prepared = True
+
         yv_true, yv_prob = _eval_probs(model, val_loader, device)
         yt_true, yt_prob = _eval_probs(model, test_loader, device)
         mv = _metrics_from_probs(yv_true, yv_prob)
         mt = _metrics_from_probs(yt_true, yt_prob)
-
         _save_torch_checkpoint_atomic(
             best_pt_path,
             {"model": _state_dict_to_cpu(model.state_dict()), "best_epoch": int(best_epoch), "best_score": float(best_score)},
         )
-        # 保存错误的case
-        val_bad = _bad_cases(
-            records=records,
-            indices=va_idx.tolist(),
-            y_true=yv_true,
-            y_prob=yv_prob,
-            fold_id=fold_id,
-            split="val",
-            method=input_mode,
-            confidence_gap_threshold=float(confidence_gap_threshold),
-        )
-        test_bad = _bad_cases(
-            records=records,
-            indices=test_idx.tolist(),
-            y_true=yt_true,
-            y_prob=yt_prob,
-            fold_id=fold_id,
-            split="test",
-            method=input_mode,
-            confidence_gap_threshold=float(confidence_gap_threshold),
-        )
-        _write_csv(val_bad, fold_dir / "bad_cases_val.csv")
-        _write_csv(test_bad, fold_dir / "bad_cases_test.csv")
-        all_bad_cases.extend(val_bad)
-        all_bad_cases.extend(test_bad)
+        if str(artifact_mode_eff) == "full":
+            val_bad = _bad_cases(
+                records=records,
+                indices=va_idx.tolist(),
+                y_true=yv_true,
+                y_prob=yv_prob,
+                fold_id=fold_id,
+                split="val",
+                method=input_mode,
+                confidence_gap_threshold=float(confidence_gap_threshold),
+            )
+            test_bad = _bad_cases(
+                records=records,
+                indices=test_idx.tolist(),
+                y_true=yt_true,
+                y_prob=yt_prob,
+                fold_id=fold_id,
+                split="test",
+                method=input_mode,
+                confidence_gap_threshold=float(confidence_gap_threshold),
+            )
+            _write_csv(val_bad, fold_dir / "bad_cases_val.csv")
+            _write_csv(test_bad, fold_dir / "bad_cases_test.csv")
+            all_bad_cases.extend(val_bad)
+            all_bad_cases.extend(test_bad)
 
         fold_rows.append(
             {
@@ -3036,7 +3522,7 @@ def train_dino_soh_classifier(
                 "n_test": int(len(test_idx)),
                 "best_epoch": int(best_epoch),
                 "best_score": float(best_score),
-                # Validation metrics
+
                 "val_acc": float(mv["acc"]),
                 "val_macro_precision": float(mv.get("macro_precision", 0.0)),
                 "val_macro_recall": float(mv.get("macro_recall", 0.0)),
@@ -3053,7 +3539,7 @@ def train_dino_soh_classifier(
                 "val_per_class_recall": json.dumps(mv.get("per_class_recall", [])),
                 "val_per_class_f1": json.dumps(mv.get("per_class_f1", [])),
                 "val_confusion_matrix": json.dumps(mv.get("confusion_matrix", [])),
-                # Test metrics
+
                 "test_acc": float(mt["acc"]),
                 "test_macro_precision": float(mt.get("macro_precision", 0.0)),
                 "test_macro_recall": float(mt.get("macro_recall", 0.0)),
@@ -3073,8 +3559,9 @@ def train_dino_soh_classifier(
             }
         )
 
-    _write_csv(fold_rows, run_dir / "fold_metrics.csv")
-    _write_csv(all_bad_cases, run_dir / "bad_cases_all.csv")
+    if str(artifact_mode_eff) == "full":
+        _write_csv(fold_rows, run_dir / "fold_metrics.csv")
+        _write_csv(all_bad_cases, run_dir / "bad_cases_all.csv")
 
     def _agg(key: str) -> Tuple[float, float]:
         vals = [float(r[key]) for r in fold_rows]
@@ -3111,573 +3598,10 @@ def train_dino_soh_classifier(
     with open(run_dir / "summary.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=2)
 
-    LOGGER.info("Done. fold_metrics=%s", str(run_dir / "fold_metrics.csv"))
-    LOGGER.info("Done. bad_cases_all=%s", str(run_dir / "bad_cases_all.csv"))
+    if str(artifact_mode_eff) == "full":
+        LOGGER.info("Done. fold_metrics=%s", str(run_dir / "fold_metrics.csv"))
+        LOGGER.info("Done. bad_cases_all=%s", str(run_dir / "bad_cases_all.csv"))
     LOGGER.info("Summary: %s", summary)
-    return 0
-
-
-def _read_csv_rows(path: Path) -> List[Dict[str, Any]]:
-    if not path.exists():
-        return []
-    pd = _try_import_pandas()
-    if pd is not None:
-        try:
-            df = pd.read_csv(str(path))
-            return df.to_dict(orient="records")
-        except Exception:
-            pass
-    with open(path, "r", encoding="utf-8", errors="replace", newline="") as f:
-        return [dict(r) for r in csv.DictReader(f)]
-
-
-def _sum_confusion_from_fold_metrics(fold_metrics_csv: Path) -> List[List[int]]:
-    rows = _read_csv_rows(fold_metrics_csv)
-    total: Optional[np.ndarray] = None
-    for r in rows:
-        s = r.get("test_confusion_matrix", "")
-        if not s:
-            continue
-        try:
-            cm = np.asarray(json.loads(str(s)), dtype=int)
-        except Exception:
-            continue
-        if cm.ndim != 2:
-            continue
-        if total is None:
-            total = np.zeros_like(cm, dtype=int)
-        if total.shape != cm.shape:
-            continue
-        total += cm
-    if total is None:
-        return []
-    return total.astype(int).tolist()
-
-
-def _safe_float(x: Any) -> float:
-    try:
-        if x is None:
-            return float("nan")
-        s = str(x).strip()
-        if s == "" or s.lower() in ("nan", "none"):
-            return float("nan")
-        return float(s)
-    except Exception:
-        return float("nan")
-
-
-def _write_partial_labels_csv(
-    in_labels_csv: str,
-    *,
-    out_csv: Path,
-    num_splits: int,
-    partial_index: int,
-    partial_phase: str,
-    max_points: int,
-    input_mode: str,
-) -> Dict[str, int]:
-    rows = load_label_rows(in_labels_csv)
-    keep_rows: List[Dict[str, Any]] = []
-    stats: Dict[str, int] = {
-        "total": 0,
-        "keep": 0,
-        "missing_partial_dir": 0,
-        "missing_input": 0,
-    }
-    for r in rows:
-        op = remap_known_root(str(r.get("original_path", "")).strip())
-        if not op:
-            continue
-        stats["total"] += 1
-        pp = _partial_sample_dir(op, num_splits=int(num_splits), partial_index=int(partial_index), partial_phase=str(partial_phase))
-        if not os.path.exists(pp):
-            stats["missing_partial_dir"] += 1
-            continue
-
-        paths = _amotf_output_paths(pp, max_points=int(max_points))
-        if str(input_mode) == "png":
-            ok = _exists(os.path.join(pp, "charge.png")) and _exists(os.path.join(pp, "discharge.png"))
-        else:
-            ok = _is_valid_npz(str(paths["c_npz"])) and _is_valid_npz(str(paths["d_npz"]))
-
-        if not ok:
-            stats["missing_input"] += 1
-            continue
-
-        sid0 = str(r.get("sample_id", "")).strip() or os.path.basename(op.rstrip("\\/")) or _sha1_short(op)
-        keep_rows.append(
-            {
-                "sample_id": f"{sid0}_p{int(partial_index):02d}",
-                "original_path": str(pp),
-                "assigned_class": str(r.get("assigned_class", "")).strip(),
-            }
-        )
-        stats["keep"] += 1
-
-    _write_csv(keep_rows, out_csv)
-    return stats
-
-
-def _write_partial_labels_ge_csv(
-    in_labels_csv: str,
-    *,
-    out_csv: Path,
-    num_splits: int,
-    partial_index_min: int,
-    partial_phase: str,
-    max_points: int,
-    input_mode: str,
-) -> Dict[str, int]:
-    rows = load_label_rows(in_labels_csv)
-    keep_rows: List[Dict[str, Any]] = []
-    stats: Dict[str, int] = {
-        "total": 0,
-        "keep": 0,
-        "missing_partial_dir": 0,
-        "missing_input": 0,
-    }
-    pmin = int(partial_index_min)
-    for r in rows:
-        op = remap_known_root(str(r.get("original_path", "")).strip())
-        if not op:
-            continue
-        sid0 = str(r.get("sample_id", "")).strip() or os.path.basename(op.rstrip("\\/")) or _sha1_short(op)
-        lab = str(r.get("assigned_class", "")).strip()
-
-        for pidx in range(max(1, pmin), int(num_splits) + 1):
-            stats["total"] += 1
-            pp = _partial_sample_dir(op, num_splits=int(num_splits), partial_index=int(pidx), partial_phase=str(partial_phase))
-            if not os.path.exists(pp):
-                stats["missing_partial_dir"] += 1
-                continue
-
-            paths = _amotf_output_paths(pp, max_points=int(max_points))
-            if str(input_mode) == "png":
-                ok = _exists(os.path.join(pp, "charge.png")) and _exists(os.path.join(pp, "discharge.png"))
-            else:
-                ok = _is_valid_npz(str(paths["c_npz"])) and _is_valid_npz(str(paths["d_npz"]))
-
-            if not ok:
-                stats["missing_input"] += 1
-                continue
-
-            keep_rows.append(
-                {
-                    "sample_id": f"{sid0}_p{int(pidx):02d}",
-                    "original_path": str(pp),
-                    "assigned_class": lab,
-                }
-            )
-            stats["keep"] += 1
-
-    _write_csv(keep_rows, out_csv)
-    return stats
-
-
-def run_partial_sweep(
-    *,
-    labels_csv: str,
-    runs_root: str,
-    run_name: str,
-    out_size: int,
-    m: int,
-    tau: int,
-    spans: List[int],
-    max_points: int,
-    overwrite: bool,
-    num_workers_build: int,
-    num_splits: int,
-    partial_phase: str,
-    train_input_mode: str,
-    pooled_thresholds: List[int],
-    partial_mode: str,
-    kfold: int,
-    split_indices_json: str = "",
-    exclude_samples_txt: str = "",
-    seed: int,
-    img_size: int,
-    batch_size: int,
-    epochs: int,
-    lr: float,
-    weight_decay: float,
-    lr_scheduler: str = "none",
-    lr_warmup_ratio: float = 0.0,
-    lr_min: float = 0.0,
-    lr_plateau_factor: float = 0.5,
-    lr_plateau_patience: int = 2,
-    backbone_lr_mult: float = 1.0,
-    num_workers: int,
-    fusion: str,
-    val_ratio: float,
-    metric_for_best: str,
-    confidence_gap_threshold: float,
-    finetune_backbone: bool,
-    chan_proj: str,
-    chan_hidden: int,
-    chan_norm: str,
-    chan_dropout: float,
-    npz_norm: str,
-    npz_global_max_log: float,
-    use_lora: bool,
-    use_class_weights: bool,
-    lora_backend: str,
-    lora_r: int,
-    lora_alpha: float,
-    lora_dropout: float,
-    lora_targets: str,
-    allow_fallback_backbone: bool,
-    hf_model_id: str,
-    hf_local_only: bool,
-) -> int:
-    base = str(run_name).strip() or _now_run_name()
-    root = Path(runs_root) / base
-    _ensure_dir(root)
-    _setup_logging(root / "partial_sweep.log")
-
-    LOGGER.info("partial_sweep run_name=%s num_splits=%d phase=%s", base, int(num_splits), str(partial_phase))
-
-    pmode = str(partial_mode or "pooled").strip().lower()
-    do_per_partial = pmode in ("per_partial", "per", "a", "both", "all")
-    do_pooled = pmode in ("pooled", "b", "both", "all")
-
-    LOGGER.info("step=build_full_amotf")
-    rc0 = build_amotf_images_from_csv(
-        labels_csv=str(labels_csv),
-        out_size=int(out_size),
-        m=int(m),
-        tau=int(tau),
-        spans=list(spans),
-        max_points=int(max_points),
-        overwrite=bool(overwrite),
-        num_workers=int(num_workers_build),
-    )
-    if rc0 != 0:
-        return int(rc0)
-
-    LOGGER.info("step=train_full_baseline")
-    rc_full = train_dino_soh_classifier(
-        labels_csv=str(labels_csv),
-        runs_root=str(runs_root),
-        run_name=f"{base}/full",
-        input_mode=str(train_input_mode),
-        max_points=int(max_points),
-        kfold=int(kfold),
-        split_indices_json=str(split_indices_json),
-        exclude_samples_txt=str(exclude_samples_txt),
-        seed=int(seed),
-        img_size=int(img_size),
-        batch_size=int(batch_size),
-        epochs=int(epochs),
-        lr=float(lr),
-        weight_decay=float(weight_decay),
-        lr_scheduler=str(lr_scheduler),
-        lr_warmup_ratio=float(lr_warmup_ratio),
-        lr_min=float(lr_min),
-        lr_plateau_factor=float(lr_plateau_factor),
-        lr_plateau_patience=int(lr_plateau_patience),
-        backbone_lr_mult=float(backbone_lr_mult),
-        num_workers=int(num_workers),
-        fusion=str(fusion),
-        val_ratio=float(val_ratio),
-        metric_for_best=str(metric_for_best),
-        confidence_gap_threshold=float(confidence_gap_threshold),
-        finetune_backbone=bool(finetune_backbone),
-        chan_proj=str(chan_proj),
-        chan_hidden=int(chan_hidden),
-        chan_norm=str(chan_norm),
-        chan_dropout=float(chan_dropout),
-        npz_norm=str(npz_norm),
-        npz_global_max_log=float(npz_global_max_log),
-        use_lora=bool(use_lora),
-        use_class_weights=bool(use_class_weights),
-        lora_backend=str(lora_backend),
-        lora_r=int(lora_r),
-        lora_alpha=float(lora_alpha),
-        lora_dropout=float(lora_dropout),
-        lora_targets=str(lora_targets),
-        allow_fallback_backbone=bool(allow_fallback_backbone),
-        hf_model_id=str(hf_model_id),
-        hf_local_only=bool(hf_local_only),
-    )
-    if rc_full != 0:
-        return int(rc_full)
-
-    full_dir = Path(runs_root) / base / "full" / str(train_input_mode)
-    full_sum: Dict[str, Any] = {}
-    if (full_dir / "summary.json").exists():
-        with open(full_dir / "summary.json", "r", encoding="utf-8") as f:
-            full_sum = json.load(f)
-    full_cm = _sum_confusion_from_fold_metrics(full_dir / "fold_metrics.csv")
-
-    sweep_rows: List[Dict[str, Any]] = []
-    sweep_rows.append(
-        {
-            "partial_index": int(num_splits),
-            "partial_ratio": 1.0,
-            "variant": "full",
-            "n_samples": "",
-            "test_acc_mean": full_sum.get("test_acc_mean", ""),
-            "test_acc_std": full_sum.get("test_acc_std", ""),
-            "test_macro_f1_mean": full_sum.get("test_macro_f1_mean", ""),
-            "test_macro_f1_std": full_sum.get("test_macro_f1_std", ""),
-            "test_weighted_f1_mean": full_sum.get("test_weighted_f1_mean", ""),
-            "test_weighted_f1_std": full_sum.get("test_weighted_f1_std", ""),
-            "test_confusion_matrix_sum": json.dumps(full_cm),
-        }
-    )
-
-    if do_per_partial:
-        for pidx in range(1, int(num_splits) + 1):
-            LOGGER.info("step=build_partial pidx=%d/%d", int(pidx), int(num_splits))
-            rc_b = build_partial_amotf_images_from_csv(
-                labels_csv=str(labels_csv),
-                out_size=int(out_size),
-                m=int(m),
-                tau=int(tau),
-                spans=list(spans),
-                max_points=int(max_points),
-                overwrite=bool(overwrite),
-                num_workers=int(num_workers_build),
-                num_splits=int(num_splits),
-                partial_index=int(pidx),
-                partial_phase=str(partial_phase),
-            )
-            if rc_b != 0:
-                LOGGER.error("partial_build_failed pidx=%d rc=%d", int(pidx), int(rc_b))
-                continue
-
-            labels_p = root / f"labels_partial_p{int(pidx):02d}.csv"
-            stats = _write_partial_labels_csv(
-                str(labels_csv),
-                out_csv=labels_p,
-                num_splits=int(num_splits),
-                partial_index=int(pidx),
-                partial_phase=str(partial_phase),
-                max_points=int(max_points),
-                input_mode=str(train_input_mode),
-            )
-            if int(stats.get("keep", 0)) < 20:
-                LOGGER.error("Too few usable partial samples pidx=%d stats=%s", int(pidx), stats)
-                continue
-
-            LOGGER.info("step=train_partial pidx=%d/%d", int(pidx), int(num_splits))
-            rc_t = train_dino_soh_classifier(
-                labels_csv=str(labels_p),
-                runs_root=str(runs_root),
-                run_name=f"{base}/partial_p{int(pidx):02d}",
-                input_mode=str(train_input_mode),
-                max_points=int(max_points),
-                kfold=int(kfold),
-                split_indices_json="",
-                exclude_samples_txt=str(exclude_samples_txt),
-                seed=int(seed),
-                img_size=int(img_size),
-                batch_size=int(batch_size),
-                epochs=int(epochs),
-                lr=float(lr),
-                weight_decay=float(weight_decay),
-                lr_scheduler=str(lr_scheduler),
-                lr_warmup_ratio=float(lr_warmup_ratio),
-                lr_min=float(lr_min),
-                lr_plateau_factor=float(lr_plateau_factor),
-                lr_plateau_patience=int(lr_plateau_patience),
-                backbone_lr_mult=float(backbone_lr_mult),
-                num_workers=int(num_workers),
-                fusion=str(fusion),
-                val_ratio=float(val_ratio),
-                metric_for_best=str(metric_for_best),
-                confidence_gap_threshold=float(confidence_gap_threshold),
-                finetune_backbone=bool(finetune_backbone),
-                chan_proj=str(chan_proj),
-                chan_hidden=int(chan_hidden),
-                chan_norm=str(chan_norm),
-                chan_dropout=float(chan_dropout),
-                use_lora=bool(use_lora),
-                npz_norm=str(npz_norm),
-                npz_global_max_log=float(npz_global_max_log),
-                use_class_weights=bool(use_class_weights),
-                lora_backend=str(lora_backend),
-                lora_r=int(lora_r),
-                lora_alpha=float(lora_alpha),
-                lora_dropout=float(lora_dropout),
-                lora_targets=str(lora_targets),
-                allow_fallback_backbone=bool(allow_fallback_backbone),
-                hf_model_id=str(hf_model_id),
-                hf_local_only=bool(hf_local_only),
-            )
-            if rc_t != 0:
-                LOGGER.error("partial_train_failed pidx=%d rc=%d", int(pidx), int(rc_t))
-                continue
-
-            rdir = Path(runs_root) / base / f"partial_p{int(pidx):02d}" / str(train_input_mode)
-            summ: Dict[str, Any] = {}
-            if (rdir / "summary.json").exists():
-                with open(rdir / "summary.json", "r", encoding="utf-8") as f:
-                    summ = json.load(f)
-            cm = _sum_confusion_from_fold_metrics(rdir / "fold_metrics.csv")
-            sweep_rows.append(
-                {
-                    "partial_index": int(pidx),
-                    "partial_ratio": float(pidx) / float(num_splits),
-                    "variant": "partial",
-                    "n_samples": int(stats.get("keep", 0)),
-                    "test_acc_mean": summ.get("test_acc_mean", ""),
-                    "test_acc_std": summ.get("test_acc_std", ""),
-                    "test_macro_f1_mean": summ.get("test_macro_f1_mean", ""),
-                    "test_macro_f1_std": summ.get("test_macro_f1_std", ""),
-                    "test_weighted_f1_mean": summ.get("test_weighted_f1_mean", ""),
-                    "test_weighted_f1_std": summ.get("test_weighted_f1_std", ""),
-                    "test_confusion_matrix_sum": json.dumps(cm),
-                }
-            )
-
-    if do_pooled and (not do_per_partial):
-        thrs = [int(x) for x in list(pooled_thresholds or []) if int(x) > 0]
-        if thrs:
-            pmin_build = max(1, min(thrs))
-            for pidx in range(int(pmin_build), int(num_splits) + 1):
-                LOGGER.info("step=build_partial_for_pooled pidx=%d/%d", int(pidx), int(num_splits))
-                rc_b = build_partial_amotf_images_from_csv(
-                    labels_csv=str(labels_csv),
-                    out_size=int(out_size),
-                    m=int(m),
-                    tau=int(tau),
-                    spans=list(spans),
-                    max_points=int(max_points),
-                    overwrite=bool(overwrite),
-                    num_workers=int(num_workers_build),
-                    num_splits=int(num_splits),
-                    partial_index=int(pidx),
-                    partial_phase=str(partial_phase),
-                )
-                if rc_b != 0:
-                    LOGGER.error("partial_build_failed pidx=%d rc=%d", int(pidx), int(rc_b))
-                    continue
-
-    _write_csv(sweep_rows, root / "partial_sweep_table.csv")
-    with open(root / "partial_sweep_table.json", "w", encoding="utf-8") as f:
-        json.dump(sweep_rows, f, ensure_ascii=False, indent=2)
-
-    full_acc = _safe_float(full_sum.get("test_acc_mean", float("nan")))
-    full_macro_f1 = _safe_float(full_sum.get("test_macro_f1_mean", float("nan")))
-    full_weighted_f1 = _safe_float(full_sum.get("test_weighted_f1_mean", float("nan")))
-
-    partial_only = [r for r in sweep_rows if str(r.get("variant", "")) == "partial"]
-    partial_only = sorted(partial_only, key=lambda r: float(r.get("partial_ratio", 0.0)))
-    analysis_rows: List[Dict[str, Any]] = []
-    for r in partial_only:
-        pr = float(r.get("partial_ratio", 0.0))
-        a = _safe_float(r.get("test_acc_mean", float("nan")))
-        mf = _safe_float(r.get("test_macro_f1_mean", float("nan")))
-        wf = _safe_float(r.get("test_weighted_f1_mean", float("nan")))
-        analysis_rows.append(
-            {
-                "partial_index": int(r.get("partial_index", 0)),
-                "partial_ratio": pr,
-                "n_samples": r.get("n_samples", ""),
-                "test_acc_mean": r.get("test_acc_mean", ""),
-                "test_macro_f1_mean": r.get("test_macro_f1_mean", ""),
-                "test_weighted_f1_mean": r.get("test_weighted_f1_mean", ""),
-                "delta_acc_vs_full": float(full_acc - a) if np.isfinite(full_acc) and np.isfinite(a) else "",
-                "delta_macro_f1_vs_full": float(full_macro_f1 - mf) if np.isfinite(full_macro_f1) and np.isfinite(mf) else "",
-                "delta_weighted_f1_vs_full": float(full_weighted_f1 - wf) if np.isfinite(full_weighted_f1) and np.isfinite(wf) else "",
-            }
-        )
-
-    _write_csv(analysis_rows, root / "partial_sweep_analysis.csv")
-    with open(root / "partial_sweep_analysis.json", "w", encoding="utf-8") as f:
-        json.dump(analysis_rows, f, ensure_ascii=False, indent=2)
-
-    pooled_rows: List[Dict[str, Any]] = []
-    if do_pooled:
-        for thr in pooled_thresholds:
-            LOGGER.info("step=train_partial_ge thr=%d", int(thr))
-            labels_ge = root / f"labels_partial_ge_p{int(thr):02d}.csv"
-            stats_ge = _write_partial_labels_ge_csv(
-                str(labels_csv),
-                out_csv=labels_ge,
-                num_splits=int(num_splits),
-                partial_index_min=int(thr),
-                partial_phase=str(partial_phase),
-                max_points=int(max_points),
-                input_mode=str(train_input_mode),
-            )
-            if int(stats_ge.get("keep", 0)) < 20:
-                LOGGER.error("Too few usable partial>=thr samples thr=%d stats=%s", int(thr), stats_ge)
-                continue
-
-            rc_ge = train_dino_soh_classifier(
-                labels_csv=str(labels_ge),
-                runs_root=str(runs_root),
-                run_name=f"{base}/partial_ge_p{int(thr):02d}",
-                input_mode=str(train_input_mode),
-                max_points=int(max_points),
-                kfold=int(kfold),
-                split_indices_json="",
-                exclude_samples_txt=str(exclude_samples_txt),
-                seed=int(seed),
-                img_size=int(img_size),
-                batch_size=int(batch_size),
-                epochs=int(epochs),
-                lr=float(lr),
-                weight_decay=float(weight_decay),
-                lr_scheduler=str(lr_scheduler),
-                lr_warmup_ratio=float(lr_warmup_ratio),
-                lr_min=float(lr_min),
-                lr_plateau_factor=float(lr_plateau_factor),
-                lr_plateau_patience=int(lr_plateau_patience),
-                backbone_lr_mult=float(backbone_lr_mult),
-                num_workers=int(num_workers),
-                fusion=str(fusion),
-                val_ratio=float(val_ratio),
-                metric_for_best=str(metric_for_best),
-                confidence_gap_threshold=float(confidence_gap_threshold),
-                finetune_backbone=bool(finetune_backbone),
-                chan_proj=str(chan_proj),
-                chan_hidden=int(chan_hidden),
-                chan_norm=str(chan_norm),
-                chan_dropout=float(chan_dropout),
-                use_lora=bool(use_lora),
-                lora_backend=str(lora_backend),
-                lora_r=int(lora_r),
-                lora_alpha=float(lora_alpha),
-                lora_dropout=float(lora_dropout),
-                lora_targets=str(lora_targets),
-                allow_fallback_backbone=bool(allow_fallback_backbone),
-                hf_model_id=str(hf_model_id),
-                hf_local_only=bool(hf_local_only),
-                group_by_sample_id=True,
-            )
-            if rc_ge != 0:
-                LOGGER.error("partial_ge_train_failed thr=%d rc=%d", int(thr), int(rc_ge))
-                continue
-
-            rdir = Path(runs_root) / base / f"partial_ge_p{int(thr):02d}" / str(train_input_mode)
-            summ: Dict[str, Any] = {}
-            if (rdir / "summary.json").exists():
-                with open(rdir / "summary.json", "r", encoding="utf-8") as f:
-                    summ = json.load(f)
-            cm = _sum_confusion_from_fold_metrics(rdir / "fold_metrics.csv")
-            pooled_rows.append(
-                {
-                    "partial_index_min": int(thr),
-                    "variant": "partial_ge",
-                    "n_samples": int(stats_ge.get("keep", 0)),
-                    "test_acc_mean": summ.get("test_acc_mean", ""),
-                    "test_acc_std": summ.get("test_acc_std", ""),
-                    "test_macro_f1_mean": summ.get("test_macro_f1_mean", ""),
-                    "test_macro_f1_std": summ.get("test_macro_f1_std", ""),
-                    "test_weighted_f1_mean": summ.get("test_weighted_f1_mean", ""),
-                    "test_weighted_f1_std": summ.get("test_weighted_f1_std", ""),
-                    "test_confusion_matrix_sum": json.dumps(cm),
-                }
-            )
-
-    if pooled_rows:
-        _write_csv(pooled_rows, root / "partial_threshold_table.csv")
-        with open(root / "partial_threshold_table.json", "w", encoding="utf-8") as f:
-            json.dump(pooled_rows, f, ensure_ascii=False, indent=2)
-
     return 0
 
 
@@ -3691,6 +3615,7 @@ def _write_labels_subset(in_labels_csv: str, original_paths_keep: set, out_csv: 
                 {
                     "sample_id": str(r.get("sample_id", "")).strip(),
                     "original_path": _to_portable_original_path(str(r.get("original_path", "")).strip() or op),
+                    "matched_cell_id": str(r.get("matched_cell_id", "")).strip(),
                     "assigned_class": str(r.get("assigned_class", "")).strip(),
                 }
             )
@@ -3764,12 +3689,6 @@ def _compare_runs(run_root: Path) -> None:
         )
     _write_csv(rows, run_root / "compare_table.csv")
 
-
-# ----------------------------
-# CLI
-# ----------------------------
-
-
 def _parse_spans(s: str) -> List[int]:
     out: List[int] = []
     for x in str(s).split(","):
@@ -3779,10 +3698,9 @@ def _parse_spans(s: str) -> List[int]:
         out.append(int(x))
     return out
 
-
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="AMOTF image build + DINOv3(frozen backbone) SOH classification + PNG baseline compare (joint stratified by dataset×class)."
+        description="AMOTF construction and capacity-based SOH classification with DINOv3 ConvNeXt-Tiny (relative SOC alignment)."
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -3796,7 +3714,7 @@ def main() -> int:
     ap_build.add_argument("--overwrite", action="store_true")
     ap_build.add_argument("--num_workers", type=int, default=0)
 
-    ap_train = sub.add_parser("train", help="Train classifier (use --split_indices_json to run a single fixed split)")
+    ap_train = sub.add_parser("train", help="Train classifier on full data")
     ap_train.add_argument("--labels_csv", type=str, default=_default_labels_csv())
     ap_train.add_argument("--runs_root", type=str, default=_default_runs_root())
     ap_train.add_argument("--run_name", type=str, default="")
@@ -3804,13 +3722,15 @@ def main() -> int:
     ap_train.add_argument("--max_points", type=int, default=2000)
     ap_train.add_argument("--kfold", type=int, default=5)
     ap_train.add_argument("--split_indices_json", type=str, default="")
-    ap_train.add_argument("--exclude_samples_txt", type=str, default=_default_exclude_samples_txt())
+    ap_train.add_argument("--allow_cell_overlap", action="store_true", help="Only for reproducing historical cycle-level splits")
+    ap_train.add_argument("--exclude_samples_txt", type=str, default="")
     ap_train.add_argument("--seed", type=int, default=42)
     ap_train.add_argument("--img_size", type=int, default=224)
     ap_train.add_argument("--batch_size", type=int, default=24)
     ap_train.add_argument("--epoch", "--epochs", dest="epochs", type=int, default=10)
     ap_train.add_argument("--lr", type=float, default=5e-4)
     ap_train.add_argument("--weight_decay", type=float, default=1e-4)
+    ap_train.add_argument("--grad_clip_norm", type=float, default=0.0)
     ap_train.add_argument("--lr_scheduler", choices=["none", "cosine", "cosine_warmup", "onecycle", "plateau"], default="none")
     ap_train.add_argument("--lr_warmup_ratio", type=float, default=0.0)
     ap_train.add_argument("--lr_min", type=float, default=0.0)
@@ -3828,6 +3748,8 @@ def main() -> int:
     ap_train.add_argument("--chan_dropout", type=float, default=0.0)
     ap_train.add_argument("--npz_norm", choices=["log1p_minmax", "log1p_then_minmax", "log1p_global", "per_sample_minmax", "none"], default="log1p_minmax")
     ap_train.add_argument("--npz_global_max_log", type=float, default=10.0)
+    ap_train.add_argument("--path_check", choices=["fast", "strict"], default="fast")
+    ap_train.add_argument("--input_check", choices=["fast", "strict", "off"], default="fast")
     ap_train.add_argument("--finetune_backbone", action="store_true")
     ap_train.add_argument("--use_class_weights", action="store_true")
     ap_train.add_argument("--use_lora", action="store_true")
@@ -3839,8 +3761,20 @@ def main() -> int:
     ap_train.add_argument("--allow_fallback_backbone", action="store_true")
     ap_train.add_argument("--hf_model_id", type=str, default="facebook/dinov3-convnext-tiny-pretrain-lvd1689m")
     ap_train.add_argument("--hf_local_only", action="store_true")
+    ap_train.add_argument("--quick_judge", action="store_true")
+    ap_train.add_argument("--quick_judge_train_batches", type=int, default=1)
+    ap_train.add_argument("--quick_judge_eval_batches", type=int, default=1)
 
-    ap_all = sub.add_parser("run_all", help="Build AMOTF then train both AMOTF and PNG baseline under one run dir (supports --split_indices_json and --exclude_samples_txt)")
+
+    ap_train.add_argument("--npz_cache_mode", choices=["auto", "none", "bytes"], default="none")
+    ap_train.add_argument("--npz_cache_scope", choices=["all", "fold_used", "phase_staged"], default="phase_staged")
+    ap_train.add_argument("--save_last_mode", choices=["every_epoch", "final_only", "off"], default="every_epoch")
+    ap_train.add_argument("--best_checkpoint_mode", choices=["immediate", "final_only"], default="immediate")
+    ap_train.add_argument("--artifact_mode", choices=["full", "minimal"], default="full")
+    ap_train.add_argument("--stability_mode", action="store_true")
+    ap_train.add_argument("--log_interval_batches", type=int, default=0)
+
+    ap_all = sub.add_parser("run_all", help="Build AMOTF then train AMOTF and PNG baseline under one run dir")
     ap_all.add_argument("--labels_csv", type=str, default=_default_labels_csv())
     ap_all.add_argument("--runs_root", type=str, default=_default_runs_root())
     ap_all.add_argument("--run_name", type=str, default="")
@@ -3853,13 +3787,15 @@ def main() -> int:
     ap_all.add_argument("--num_workers_build", type=int, default=0)
     ap_all.add_argument("--kfold", type=int, default=5)
     ap_all.add_argument("--split_indices_json", type=str, default="")
-    ap_all.add_argument("--exclude_samples_txt", type=str, default=_default_exclude_samples_txt())
+    ap_all.add_argument("--allow_cell_overlap", action="store_true", help="Only for reproducing historical cycle-level splits")
+    ap_all.add_argument("--exclude_samples_txt", type=str, default="")
     ap_all.add_argument("--seed", type=int, default=42)
     ap_all.add_argument("--img_size", type=int, default=224)
     ap_all.add_argument("--batch_size", type=int, default=24)
     ap_all.add_argument("--epoch", "--epochs", dest="epochs", type=int, default=10)
     ap_all.add_argument("--lr", type=float, default=5e-4)
     ap_all.add_argument("--weight_decay", type=float, default=1e-4)
+    ap_all.add_argument("--grad_clip_norm", type=float, default=0.0)
     ap_all.add_argument("--lr_scheduler", choices=["none", "cosine", "cosine_warmup", "onecycle", "plateau"], default="none")
     ap_all.add_argument("--lr_warmup_ratio", type=float, default=0.0)
     ap_all.add_argument("--lr_min", type=float, default=0.0)
@@ -3889,8 +3825,15 @@ def main() -> int:
     ap_all.add_argument("--hf_model_id", type=str, default="facebook/dinov3-convnext-tiny-pretrain-lvd1689m")
     ap_all.add_argument("--hf_local_only", action="store_true")
 
+    ap_all.add_argument("--npz_cache_mode", choices=["auto", "none", "bytes"], default="none")
+    ap_all.add_argument("--npz_cache_scope", choices=["all", "fold_used", "phase_staged"], default="phase_staged")
+    ap_all.add_argument("--save_last_mode", choices=["every_epoch", "final_only", "off"], default="every_epoch")
+    ap_all.add_argument("--best_checkpoint_mode", choices=["immediate", "final_only"], default="immediate")
+    ap_all.add_argument("--artifact_mode", choices=["full", "minimal"], default="full")
+    ap_all.add_argument("--stability_mode", action="store_true")
+    ap_all.add_argument("--log_interval_batches", type=int, default=0)
+
     args = ap.parse_args()
-    # Normalize cross-OS paths in CLI args
     if hasattr(args, "labels_csv"):
         args.labels_csv = remap_known_root(args.labels_csv)
     if hasattr(args, "runs_root"):
@@ -3900,7 +3843,6 @@ def main() -> int:
     if hasattr(args, "exclude_samples_txt"):
         args.exclude_samples_txt = remap_known_root(getattr(args, "exclude_samples_txt", ""))
 
-    # Dispatch will be filled once implementations are patched in.
     if args.cmd == "build_amotf":
         spans = _parse_spans(args.spans)
         return build_amotf_images_from_csv(
@@ -3962,6 +3904,7 @@ def main() -> int:
             max_points=int(args.max_points),
             kfold=int(args.kfold),
             split_indices_json=str(getattr(args, "split_indices_json", "")),
+            allow_cell_overlap=bool(getattr(args, "allow_cell_overlap", False)),
             exclude_samples_txt=str(getattr(args, "exclude_samples_txt", "")),
             seed=int(args.seed),
             img_size=int(args.img_size),
@@ -3969,6 +3912,8 @@ def main() -> int:
             epochs=int(args.epochs),
             lr=float(args.lr),
             weight_decay=float(args.weight_decay),
+            grad_clip_norm=float(getattr(args, "grad_clip_norm", 0.0)),
+            log_interval_batches=int(getattr(args, "log_interval_batches", 0)),
             lr_scheduler=str(getattr(args, "lr_scheduler", "none")),
             lr_warmup_ratio=float(getattr(args, "lr_warmup_ratio", 0.0)),
             lr_min=float(getattr(args, "lr_min", 0.0)),
@@ -4010,6 +3955,7 @@ def main() -> int:
             max_points=int(args.max_points),
             kfold=int(args.kfold),
             split_indices_json=str(getattr(args, "split_indices_json", "")),
+            allow_cell_overlap=bool(getattr(args, "allow_cell_overlap", False)),
             exclude_samples_txt=str(getattr(args, "exclude_samples_txt", "")),
             seed=int(args.seed),
             img_size=int(args.img_size),
@@ -4017,6 +3963,8 @@ def main() -> int:
             epochs=int(args.epochs),
             lr=float(args.lr),
             weight_decay=float(args.weight_decay),
+            grad_clip_norm=float(getattr(args, "grad_clip_norm", 0.0)),
+            log_interval_batches=int(getattr(args, "log_interval_batches", 0)),
             lr_scheduler=str(getattr(args, "lr_scheduler", "none")),
             lr_warmup_ratio=float(getattr(args, "lr_warmup_ratio", 0.0)),
             lr_min=float(getattr(args, "lr_min", 0.0)),

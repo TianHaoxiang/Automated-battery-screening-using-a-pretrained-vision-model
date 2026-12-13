@@ -39,7 +39,7 @@ def _normalize_col(col: str) -> str:
 
 def normalize_id_for_match(value: str) -> str:
     value = str(value).strip().lower()
-    # Replace any non-alphanumeric blocks with a single underscore
+
     value = re.sub(r"[^0-9a-z]+", "_", value)
     value = re.sub(r"_+", "_", value)
     return value.strip("_")
@@ -111,7 +111,7 @@ def read_dataset_info_xlsx(xlsx_path: str, debug: bool = False) -> Tuple[pd.Data
                     meta[str(c)] = float(v) if isinstance(v, np.floating) else int(v)
             else:
                 meta[str(c)] = v
-        # Store both exact key and a normalized key for robust matching.
+
         meta_by_cell[cell_id] = meta
         norm_key = normalize_id_for_match(cell_id)
         if norm_key and norm_key not in meta_by_cell:
@@ -170,7 +170,7 @@ def _coerce_numeric(series: pd.Series) -> pd.Series:
 
 
 def load_timeseries_csv(path: str) -> pd.DataFrame:
-    # Reduce memory: read only needed columns if present.
+
     header = pd.read_csv(path, nrows=0)
     wanted_norm = {
         "date_time",
@@ -197,7 +197,7 @@ def load_timeseries_csv(path: str) -> pd.DataFrame:
     usecols = [c for c in header.columns if _normalize_col(c) in wanted_norm]
     df = pd.read_csv(path, low_memory=False, usecols=usecols if usecols else None)
 
-    # Standardize common columns
+
     rename_map: Dict[str, str] = {}
     for c in df.columns:
         nc = _normalize_col(c)
@@ -231,7 +231,7 @@ def load_timeseries_csv(path: str) -> pd.DataFrame:
         df["t_s"] = _coerce_numeric(df["t_s"])
 
     if "datetime" in df.columns:
-        # Keep raw string, but try parse when needed
+
         df["datetime"] = df["datetime"].astype(str)
 
     df = df.dropna(subset=["cycle_index", "current_A", "voltage_V"]).copy()
@@ -281,7 +281,7 @@ def infer_phases_by_current_and_voltage(
     if "current_A" not in df_cycle.columns or "voltage_V" not in df_cycle.columns:
         return pd.DataFrame(), pd.DataFrame(), True, "missing_current_or_voltage", "current_sign"
 
-    # Prefer capacity counters if available (more robust than current sign convention)
+
     if "charge_capacity_Ah" in df_cycle.columns and "discharge_capacity_Ah" in df_cycle.columns:
         df_sorted = df_cycle.sort_values("t_s") if "t_s" in df_cycle.columns else df_cycle
         ch_cap = pd.to_numeric(df_sorted["charge_capacity_Ah"], errors="coerce").astype(float)
@@ -290,7 +290,7 @@ def infer_phases_by_current_and_voltage(
         d_ch = ch_cap.diff().fillna(0.0)
         d_dch = dch_cap.diff().fillna(0.0)
 
-        # Threshold small negative noise
+
         charge_mask = d_ch > 1e-8
         discharge_mask = d_dch > 1e-8
 
@@ -308,21 +308,21 @@ def infer_phases_by_current_and_voltage(
     df_charge = df_cycle.loc[charge_mask].copy()
     df_discharge = df_cycle.loc[discharge_mask].copy()
 
-    # If one side missing, try reversed polarity
+
     if len(df_charge) < min_points or len(df_discharge) < min_points:
         charge_mask2 = current < -eps_current
         discharge_mask2 = current > eps_current
         df_charge2 = df_cycle.loc[charge_mask2].copy()
         df_discharge2 = df_cycle.loc[discharge_mask2].copy()
 
-        # Choose the split that produces both sides
+
         if len(df_charge2) >= min_points and len(df_discharge2) >= min_points:
             df_charge, df_discharge = df_charge2, df_discharge2
 
     if len(df_charge) < min_points or len(df_discharge) < min_points:
         return pd.DataFrame(), pd.DataFrame(), True, "insufficient_charge_or_discharge_points", "current_sign"
 
-    # Validate by voltage trend: charge should increase, discharge should decrease.
+
     def _trend_ok(df_seg: pd.DataFrame, expect_increasing: bool) -> bool:
         if "t_s" in df_seg.columns and df_seg["t_s"].notna().any():
             df_seg = df_seg.sort_values("t_s")
@@ -334,7 +334,7 @@ def infer_phases_by_current_and_voltage(
     discharge_ok = _trend_ok(df_discharge, expect_increasing=False)
 
     if not (charge_ok and discharge_ok):
-        # Swap and re-check
+
         df_charge_s, df_discharge_s = df_discharge.copy(), df_charge.copy()
         if _trend_ok(df_charge_s, True) and _trend_ok(df_discharge_s, False):
             df_charge, df_discharge = df_charge_s, df_discharge_s
@@ -366,7 +366,7 @@ def is_complete_cycle(
             return False, f"missing_column:{c}", None, None, True, "unknown"
 
     if "t_s" not in df_cycle.columns or df_cycle["t_s"].isna().all():
-        # SOC requires time; we treat missing time as incomplete.
+
         return False, "missing_time_column", None, None, True, "unknown"
 
     df_charge, df_discharge, phase_inferred, phase_reason, phase_method = infer_phases_by_current_and_voltage(
@@ -392,7 +392,7 @@ def is_complete_cycle(
     if dv_discharge > -dv_min:
         return False, f"discharge_voltage_not_falling(dv={dv_discharge:.3f})", None, None, phase_inferred, phase_method
 
-    # Cutoff validation (if we have expected min/max for this cycle).
+
     v_max_expected = None
     v_min_expected = None
     if cycle_stats is not None:
@@ -454,7 +454,7 @@ def compute_soc_coulomb_counting(df_phase: pd.DataFrame, phase: str) -> pd.Serie
     i_abs = pd.to_numeric(df_phase["current_A"], errors="coerce").abs().astype(float)
 
     dt = t.diff()
-    # For safety: replace non-positive dt
+
     dt_pos = dt[dt > 0]
     fallback_dt = float(dt_pos.median()) if len(dt_pos) else 1.0
     dt = dt.fillna(0.0)
@@ -556,7 +556,7 @@ def clean_cccv_transient(
         return df_charge, info
     switch_pos = int(switch_pos_arr[0])
 
-    # Estimate CC current from points before switch (exclude last window to avoid transient)
+
     cc_end = max(0, switch_pos - transient_window_points)
     cc_region = i_abs.iloc[: max(1, cc_end)].replace([np.inf, -np.inf], np.nan).dropna()
     if len(cc_region) < 10:
@@ -570,7 +570,7 @@ def clean_cccv_transient(
     n0 = int(len(df))
     q_before = _integrated_charge_ah(df.assign(_i=i_abs), current_col="_i")
 
-    # Identify transient candidates around switch
+
     lo = max(0, switch_pos - transient_window_points)
     hi = min(n0 - 1, switch_pos + transient_window_points)
     idx_window = np.arange(lo, hi + 1)
@@ -581,16 +581,16 @@ def clean_cccv_transient(
     transient_mask = np.zeros(n0, dtype=bool)
     transient_mask[idx_window] |= (i_arr[idx_window] < zero_ratio * i_cc)
     transient_mask[idx_window] |= (i_arr[idx_window] > spike_ratio * i_cc)
-    # After switch, voltage should not dip far below cutoff; if it does, treat as switch transient
+
     post_switch = idx_window[idx_window > switch_pos]
     if len(post_switch):
         transient_mask[post_switch] |= (v_arr[post_switch] < cutoff * v_post_switch_min_frac)
 
-    # Conservative removal for points with voltage dip or near-zero current
+
     remove_mask = transient_mask & ((v_arr < cutoff * v_post_switch_min_frac) | (i_arr < zero_ratio * i_cc))
     num_remove = int(remove_mask.sum())
     if num_remove > int(math.ceil(max_remove_frac * n0)):
-        # Too many points would be removed; keep them and only clip/repair current.
+
         remove_mask[:] = False
         num_remove = 0
 
@@ -607,12 +607,12 @@ def clean_cccv_transient(
     else:
         n1 = n0
 
-    # Split CC/CV by first near-cutoff sample in time
+
     switch_pos = int(min(max(switch_pos, 0), n1 - 1))
     cc_idx = np.arange(0, switch_pos + 1)
     cv_idx = np.arange(switch_pos + 1, n1)
 
-    # CC: robust outlier repair using MAD (and hard bounds)
+
     i_abs_clean = i_abs.copy()
     if len(cc_idx) >= 5:
         cc_vals = i_abs_clean.iloc[cc_idx]
@@ -623,8 +623,8 @@ def clean_cccv_transient(
         if mad > 0:
             outlier = np.abs(i_abs_clean.iloc[cc_idx] - med) > (mad_k * mad)
         else:
-            # When CC is nearly perfectly constant, MAD can become 0.
-            # Fall back to a small relative tolerance to catch switch glitches.
+
+
             outlier = np.abs(i_abs_clean.iloc[cc_idx] - med) > (0.05 * med)
 
         hard_bad = (i_abs_clean.iloc[cc_idx] < zero_ratio * i_cc) | (i_abs_clean.iloc[cc_idx] > 1.5 * i_cc)
@@ -632,7 +632,7 @@ def clean_cccv_transient(
         if bad_mask_cc.any():
             i_abs_clean.loc[bad_mask_cc.index[bad_mask_cc]] = i_cc
 
-    # CV: clip to <= CC and enforce monotone non-increasing
+
     if len(cv_idx) >= 3:
         cv_vals = i_abs_clean.iloc[cv_idx].copy()
         cv_vals = cv_vals.clip(lower=0.0, upper=i_cc)
@@ -643,18 +643,18 @@ def clean_cccv_transient(
             cv_vals_sm = cv_vals
 
         cv_np = cv_vals_sm.to_numpy(dtype=float)
-        # Running minimum enforces monotone non-increasing
+
         cv_mono = np.minimum.accumulate(cv_np)
         i_abs_clean.iloc[cv_idx] = cv_mono
 
-    # Ensure CV start does not exceed CC
+
     if len(cv_idx) and np.isfinite(i_abs_clean.iloc[cv_idx[0]]):
         i_abs_clean.iloc[cv_idx[0]] = min(float(i_abs_clean.iloc[cv_idx[0]]), i_cc)
 
-    # Clip any numerical negatives
+
     i_abs_clean = i_abs_clean.clip(lower=0.0)
 
-    # Energy conservation stats + optional correction
+
     q_after = _integrated_charge_ah(df.assign(_i=i_abs_clean), current_col="_i")
     energy_error_pct = (100.0 * float((q_after - q_before) / q_before)) if q_before > 0 else None
 
@@ -664,7 +664,7 @@ def clean_cccv_transient(
             scale = float(q_before / q_after)
             i_abs_clean = (i_abs_clean * scale).astype(float)
 
-            # Re-enforce CCCV constraints after scaling
+
             i_cc2 = float(np.nanmedian(i_abs_clean.iloc[cc_idx].to_numpy())) if len(cc_idx) else i_cc
             if not np.isfinite(i_cc2) or i_cc2 <= 0:
                 i_cc2 = i_cc
@@ -679,14 +679,14 @@ def clean_cccv_transient(
             q_after = _integrated_charge_ah(df.assign(_i=i_abs_clean), current_col="_i")
             energy_error_pct = 100.0 * float((q_after - q_before) / q_before)
 
-    # Track modifications (after final correction)
+
     changed = (
         pd.to_numeric(i_abs, errors="coerce").astype(float)
         - pd.to_numeric(i_abs_clean, errors="coerce").astype(float)
     ).abs()
     num_modified = int((changed > 1e-12).sum())
 
-    # Write back cleaned current (keep as positive magnitude; downstream always uses abs anyway)
+
     df["current_A"] = i_abs_clean
 
     info.update(
@@ -724,7 +724,7 @@ def build_sample_curve(
         "energy_error_pct": None,
     }
 
-    # Only clean CALCE charge transient (CC→CV) by default.
+
     if dataset_name_raw == "CALCE":
         df_charge, cccv_info = clean_cccv_transient(df_charge, cutoff_max_V=cutoff_max_V)
 
@@ -737,7 +737,7 @@ def build_sample_curve(
     df_charge["soc_pct"] = compute_soc_coulomb_counting(df_charge, phase="charge")
     df_discharge["soc_pct"] = compute_soc_coulomb_counting(df_discharge, phase="discharge")
 
-    # Model-facing curve: do NOT include cycle index or any history fields.
+
     keep_cols = ["soc_pct", "voltage_V", "current_A", "current_abs_A", "phase", "t_s"]
     if "datetime" in df_charge.columns or "datetime" in df_discharge.columns:
         keep_cols.append("datetime")
@@ -746,7 +746,7 @@ def build_sample_curve(
     out["current_A"] = pd.to_numeric(out["current_A"], errors="coerce").abs()
     out["current_abs_A"] = out["current_A"]
 
-    # Keep only known columns if they exist
+
     keep_cols_existing = [c for c in keep_cols if c in out.columns]
     out = out[keep_cols_existing]
 
@@ -786,7 +786,7 @@ def plot_charge_discharge(
         ax_v.set_ylabel("Voltage (V)")
         ax_i.set_ylabel("Current (A, abs)")
 
-        # Y axis ranges: 0 .. 1.2 * max(abs(value)) for each image
+
         try:
             ax_v.set_ylim(0.0, _safe_upper_limit(df_phase["voltage_V"]))
             ax_i.set_ylim(0.0, _safe_upper_limit(df_phase["current_A"]))
@@ -802,7 +802,7 @@ def plot_charge_discharge(
 
         ax_v.set_title(title)
 
-        # Combine legends
+
         lines1, labels1 = ax_v.get_legend_handles_labels()
         lines2, labels2 = ax_i.get_legend_handles_labels()
         ax_v.legend(lines1 + lines2, labels1 + labels2, loc="best")
@@ -857,6 +857,7 @@ def extract_samples_for_cell(
     min_points: int,
     overwrite: bool,
     debug: bool,
+    skip_plots: bool = False,
 ) -> List[Dict[str, Any]]:
     """Extract samples for one cell (last_only or all_cycles).
 
@@ -1036,14 +1037,15 @@ def extract_samples_for_cell(
         write_json(meta_path, meta)
 
         title_prefix = f"{dataset_name_raw} | {cell_files.cell_id} | cyc {int(cycle_index)} | {mode}"
-        plot_charge_discharge(curve, out_charge_png=charge_png, out_discharge_png=discharge_png, title_prefix=title_prefix)
+        if not skip_plots:
+            plot_charge_discharge(curve, out_charge_png=charge_png, out_discharge_png=discharge_png, title_prefix=title_prefix)
 
-        # Also write standard names for convenience
-        try:
-            shutil.copyfile(charge_png, charge_png_std)
-            shutil.copyfile(discharge_png, discharge_png_std)
-        except Exception:
-            LOGGER.debug("Failed to write standard PNG copies for %s", sample_id, exc_info=True)
+
+            try:
+                shutil.copyfile(charge_png, charge_png_std)
+                shutil.copyfile(discharge_png, discharge_png_std)
+            except Exception:
+                LOGGER.debug("Failed to write standard PNG copies for %s", sample_id, exc_info=True)
 
         index_rows.append(
             {
@@ -1061,10 +1063,10 @@ def extract_samples_for_cell(
                 "sample_dir": sample_dir,
                 "curve_path": curve_path,
                 "meta_path": meta_path,
-                "charge_png": charge_png,
-                "discharge_png": discharge_png,
-                "charge_png_std": charge_png_std,
-                "discharge_png_std": discharge_png_std,
+                "charge_png": "" if skip_plots else charge_png,
+                "discharge_png": "" if skip_plots else discharge_png,
+                "charge_png_std": "" if skip_plots else charge_png_std,
+                "discharge_png_std": "" if skip_plots else discharge_png_std,
                 "status": "ok",
                 "is_complete": True,
                 "completeness_reason": "ok",
@@ -1128,6 +1130,7 @@ def run_dataset(
     overwrite: bool,
     max_cells: Optional[int],
     debug: bool,
+    skip_plots: bool = False,
 ) -> None:
     """Run one dataset folder under <root_dir>/Battery_Archive/<dataset_folder_name>."""
 
@@ -1141,7 +1144,7 @@ def run_dataset(
     out_dataset_dir = os.path.join(out_dir, dataset_name_safe)
     ensure_dir(out_dataset_dir)
 
-    # dataset_info.xlsx is used only for meta enrichment.
+
     dataset_info_path = os.path.join(root_dir, "Battery_Archive", "dataset_info.xlsx")
     _, meta_by_cell = read_dataset_info_xlsx(dataset_info_path, debug=debug)
 
@@ -1162,6 +1165,7 @@ def run_dataset(
                 min_points=min_points,
                 overwrite=overwrite,
                 debug=debug,
+                skip_plots=skip_plots,
             )
             index_rows.extend(rows)
         except Exception as e:
@@ -1187,7 +1191,7 @@ def run_dataset(
 
     index_df.to_csv(index_csv, index=False)
 
-    # Summary
+
     summary: Dict[str, Any] = {
         "dataset_name": dataset_name_raw,
         "dataset_name_safe": dataset_name_safe,
@@ -1235,11 +1239,11 @@ def discover_dataset_folders(root_dir: str) -> List[str]:
             continue
         out.append(name)
 
-    # Keep stable order
+
     out = sorted(out)
 
-    # Filter out folders that do not look like datasets
-    # (e.g. __MACOSX is already filtered; keep all others)
+
+
     return out
 
 
@@ -1254,6 +1258,7 @@ def run_single_dataset_cli(dataset_folder_name: str) -> None:
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--max_cells", type=int, default=None)
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--skip_plots", action="store_true", help="Audit mode: save curves and index without rendering PNGs")
 
     args = parser.parse_args()
     setup_logging(args.debug)
@@ -1267,4 +1272,5 @@ def run_single_dataset_cli(dataset_folder_name: str) -> None:
         overwrite=bool(args.overwrite),
         max_cells=args.max_cells,
         debug=args.debug,
+        skip_plots=bool(args.skip_plots),
     )
