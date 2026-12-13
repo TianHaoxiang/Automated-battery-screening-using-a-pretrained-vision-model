@@ -6,7 +6,7 @@
 
 ¹ School of Electrical and Computer Engineering, The University of Sydney, Sydney, Australia. ² Department of Electrical Engineering, Chalmers University of Technology, Gothenburg, Sweden. ³ School of Engineering, Stanford University, California, USA. ⁴ Department of Physics, University of Illinois at Urbana-Champaign, Urbana, IL, USA. ⁵ Xiamen Lijing New Energy Technology Co., Ltd., Xiamen, China. ⁶ School of Systems and Computing, The University of New South Wales, Canberra, Australia.
 
-**Code:** [GitHub repository](https://github.com/TianHaoxiang/Automated-battery-screening-using-a-pretrained-vision-model) · **Curated data and release materials:** Zenodo draft 25044480 (DOI `10.5281/zenodo.25044480` reserved; publication pending) · **Original full source archive:** [Zenodo version 20054162](https://zenodo.org/records/20054162)
+**Code:** [GitHub repository](https://github.com/TianHaoxiang/Automated-battery-screening-using-a-pretrained-vision-model) · **Curated data and release materials:** [Zenodo version 25044480](https://zenodo.org/records/25044480) (DOI [10.5281/zenodo.25044480](https://doi.org/10.5281/zenodo.25044480)) · **Original full source archive:** [Zenodo version 20054162](https://zenodo.org/records/20054162)
 
 ## 1. Project Overview
 
@@ -110,7 +110,7 @@ The [original Zenodo version](https://zenodo.org/records/20054162) lists these s
 | `battery-soh-dino_extract_feature_outputs_20260506.tar.gz` | Small `outputs_analysis/features/` tree (21 archive entries, including one CALCE sample) | Merge under the dataset tree only after checking member paths | Example extraction outputs; insufficient alone for 20,225 labels |
 | `battery-soh-dino_release_materials_20260506.tar.gz` | `release_materials_stage_manual/` with labels, split, metadata, and README | Separate comparison directory; GitHub already tracks current labels and split | Provenance and cross-check |
 
-The full source archive inventory has been checked against the local originals: all 392 outer CSV members are byte-identical, and the three RAR files list the same 392 CSV paths. Seven directories match the manuscript's 138 source cells and 314,457 recorded cycles; the two Michigan directories hold 58 additional cells outside that cohort. None of the source archive members has the `no_title_outputs/features/...` paths required by the final labels. The [raw-data reconciliation](docs/RAW_DATA_RECONCILIATION.md) reports the full extraction, exact cycle-level cleanup, and verified local files prepared for the curated Zenodo draft.
+The full source archive inventory has been checked against the local originals: all 392 outer CSV members are byte-identical, and the three RAR files list the same 392 CSV paths. Seven directories match the manuscript's 138 source cells and 314,457 recorded cycles; the two Michigan directories hold 58 additional cells outside that cohort. None of the source archive members has the `no_title_outputs/features/...` paths required by the final labels. The [raw-data reconciliation](docs/RAW_DATA_RECONCILIATION.md) reports the full extraction, exact cycle-level cleanup, and verified files in the curated Zenodo version.
 
 ## 5. Code Availability
 
