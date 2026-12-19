@@ -8,9 +8,9 @@ import os
 from collections import Counter
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-LABELS = ROOT / "data" / "soh_classification_results_portable.csv"
-SPLIT = ROOT / "data" / "stability_fold1_split_indices.json"
+ROOT = Path(__file__).resolve().parents[2]
+LABELS = ROOT / "Data_Process_Output" / "data" / "soh_classification_results_portable.csv"
+SPLIT = ROOT / "Model_Output" / "data" / "stability_fold1_split_indices.json"
 
 
 def main() -> int:

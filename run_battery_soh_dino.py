@@ -15,8 +15,8 @@ from typing import Dict, List, Optional
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-TRAIN_DIR = PROJECT_ROOT / "Model_Codes"
-EXTRACT_DIR = PROJECT_ROOT / "Data_Process_Codes"
+TRAIN_DIR = PROJECT_ROOT / "Model_Output" / "Model_Codes"
+EXTRACT_DIR = PROJECT_ROOT / "Data_Process_Output" / "Data_Process_Codes"
 LEGACY_PROJECT_ROOT = "/mnt/sdb/THX/Battery_THX_HP_P9000"
 
 DATASET_WRAPPERS: Dict[str, str] = {
@@ -41,7 +41,7 @@ def _uses_data_layout() -> bool:
 
 
 def _default_portable_labels_csv() -> str:
-    return str(PROJECT_ROOT / "data" / "soh_classification_results_portable.csv")
+    return str(PROJECT_ROOT / "Data_Process_Output" / "data" / "soh_classification_results_portable.csv")
 
 
 def _default_source_labels_csv() -> str:
@@ -84,7 +84,7 @@ def _default_stability_split_indices_json() -> str:
     env = str(os.environ.get("BATTERY_SOH_STABILITY_SPLIT_JSON", "")).strip()
     if env:
         return env
-    bundled = PROJECT_ROOT / "data" / "stability_fold1_split_indices.json"
+    bundled = PROJECT_ROOT / "Model_Output" / "data" / "stability_fold1_split_indices.json"
     if bundled.is_file():
         return str(bundled)
     return os.path.join(_default_runs_root(), "run_20260505_011002", "amotf_npz", "fold_1", "split_indices.json")
@@ -367,7 +367,7 @@ def main() -> int:
         epilog=(
             "Examples:\n"
             "  python run_battery_soh_dino.py extract_dataset --dataset CALCE --max_cells 2\n"
-            "  python run_battery_soh_dino.py build_amotf --labels_csv data/soh_classification_results_portable.csv\n"
+            "  python run_battery_soh_dino.py build_amotf --labels_csv Data_Process_Output/data/soh_classification_results_portable.csv\n"
             "  python run_battery_soh_dino.py --dry_run train --epochs 50\n"
             f"  python run_battery_soh_dino.py --dry_run stability_fold1\n"
             "  python run_battery_soh_dino.py stability_fold1 --quick_judge\n"
@@ -378,7 +378,7 @@ def main() -> int:
     parser.add_argument("--dry_run", action="store_true")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("extract_features", help="Run Data_Process_Codes/extract_Battery_Archive_feature.py")
+    sub.add_parser("extract_features", help="Run Data_Process_Output/Data_Process_Codes/extract_Battery_Archive_feature.py")
 
     ap_extract_dataset = sub.add_parser("extract_dataset", help="Run one dataset-specific Data_Process_Codes wrapper")
     ap_extract_dataset.add_argument("--dataset", choices=sorted(DATASET_WRAPPERS.keys()), required=True)

@@ -79,8 +79,8 @@ def _select_validation(counts: np.ndarray, eligible: np.ndarray, target: np.ndar
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--labels_csv", type=Path, default=Path("data/soh_classification_results_portable.csv"))
-    parser.add_argument("--out_dir", type=Path, default=Path("data/cell_disjoint_5fold"))
+    parser.add_argument("--labels_csv", type=Path, default=Path("Data_Process_Output/data/soh_classification_results_portable.csv"))
+    parser.add_argument("--out_dir", type=Path, default=Path("Model_Output/data/cell_disjoint_5fold"))
     parser.add_argument("--folds", type=int, default=5)
     parser.add_argument("--time_limit", type=float, default=30.0)
     args = parser.parse_args()

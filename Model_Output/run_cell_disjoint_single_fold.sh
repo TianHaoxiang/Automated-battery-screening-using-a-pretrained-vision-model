@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_dir"
 
 : "${BATTERY_SOH_DINO_DATA_ROOT:?Set the working data root}"
@@ -13,7 +13,7 @@ cd "$repo_dir"
 python_bin="${DINO_PYTHON:-python}"
 run_name="${RUN_NAME:-cell_disjoint_single_fold_original_settings}"
 
-exec "$python_bin" Model_Codes/soh_dino_amotf_npz_soc_horizontal.py train \
+exec "$python_bin" Model_Output/Model_Codes/soh_dino_amotf_npz_soc_horizontal.py train \
   --labels_csv "$LABELS_CSV" --runs_root "$RUNS_ROOT" --run_name "$run_name" \
   --input_mode amotf_npz --split_indices_json "$SPLIT_INDICES_JSON" \
   --hf_model_id "$DINO_MODEL_DIR" --hf_local_only \

@@ -65,7 +65,7 @@ def _split_all_parts(p: str) -> Tuple[str, ...]:
 
 
 def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
+    return Path(__file__).resolve().parents[2]
 
 
 def _default_data_root() -> str:
@@ -181,7 +181,7 @@ def _platform_root() -> str:
     return KNOWN_LINUX_ROOTS[0]
 
 def _default_labels_csv() -> str:
-    portable = _repo_root() / "data" / "soh_classification_results_portable.csv"
+    portable = _repo_root() / "Data_Process_Output" / "data" / "soh_classification_results_portable.csv"
     if portable.exists():
         return str(portable)
     return os.path.join(
@@ -447,7 +447,7 @@ def _git_head(repo_root: Path) -> str:
 
 
 def _runtime_manifest(*, seed: int, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    repo_root = Path(__file__).resolve().parents[1]
+    repo_root = Path(__file__).resolve().parents[2]
     manifest: Dict[str, Any] = {
         "command": list(sys.argv),
         "cwd": os.getcwd(),

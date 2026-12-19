@@ -1,50 +1,102 @@
 # Automated screening of large-scale retired batteries without manual labeling via a pretrained vision model beyond the battery domain
 
-Code and data workflow for the [accepted manuscript](#8-citation) in *Energy & Environmental Science* (9 December 2026). Article DOI and final bibliographic details are pending.
+This repository provides the data-processing and modeling code for the manuscript by Tian *et al.* in *Energy & Environmental Science*. The associated [Zenodo data release](https://zenodo.org/records/25151555) contains the source records and processed model inputs. The publisher's proof gives the article DOI `10.1039/d6ee06163j`; final volume and page information is pending.
 
 ## 1. Project Overview
 
-One qualified charge–discharge cycle is one screening sample. The workflow screens cycle quality, aligns charge and discharge by relative state of charge (SOC), constructs an **amplitude-aware multi-span ordinal transition field (AMOTF)** for each phase, and classifies capacity-based state of health (SOH) using a **DINOv3 ConvNeXt-Tiny** backbone and concatenated phase features. Training uses SOH labels; deployment needs no additional manual labeling of battery history.
+The project is organized into two main technical parts:
 
-The final cohort has **20,225 cycle-level records from 121 cells** across seven datasets. Classes are **A: SOH ≤ 0.8**, **B: 0.8 < SOH ≤ 0.9**, and **C: SOH > 0.9**. A cycle is the prediction unit; a cell is the grouping unit for cell-disjoint evaluation.
+1. Data processing, in which raw cycling records are extracted and screened step by step into modeling-ready data files. The released raw measurements are CSV tables with an Excel metadata workbook.
+2. Model building, in which the processed data are used for training, testing, and benchmarking experiments.
+
+The current data processing route is:
+
+`Data/Raw_Data/Battery_Archive → complete-cycle extraction → physical-curve screening → SOH classification → Data/Data_Process_Output/features → AMOTF inputs → Data/Model_Output`
+
+This repository implements the processing and modeling route shown above.
+
+One qualified charge–discharge cycle is one sample for preliminary, capacity-based state-of-health (SOH) classification. Seven public battery datasets contain 138 cells and 314,457 recorded cycles in the original manuscript inventory. Complete-cycle extraction, physical-curve screening, and SOH classification yield 20,225 cycle-level samples from 121 cells.
+
+The workflow aligns charge and discharge voltage–current curves by relative state of charge (SOC), converts each phase to an **amplitude-aware multi-span ordinal transition field (AMOTF)**, and uses a **DINOv3 ConvNeXt-Tiny** backbone with fused charge/discharge features to predict three classes: **A: SOH ≤ 0.8**, **B: 0.8 < SOH ≤ 0.9**, and **C: SOH > 0.9**. Benchmark construction and training use capacity-based SOH labels; deployment uses a single qualified cycle without additional manual labeling of battery history. A predicted class is a preliminary capacity screen, not a standalone reuse or safety decision.
 
 ## 2. Repository Structure
 
 ```text
 .
-├── Data_Process_Codes/       source extraction and screening
-├── Model_Codes/              AMOTF construction and model training
-├── data/                     ordered labels and cell-disjoint splits
-├── tools/                    data and split checks
-├── tests/                    AMOTF checks
-├── run_battery_soh_dino.py   root command dispatcher
-└── run_cell_disjoint_*.sh    50-epoch training launchers
+├── Data_Process_Output/       processing code, release metadata, and ordered labels
+│   ├── Data_Process_Codes/
+│   ├── data/
+│   ├── tools/
+│   └── release_metadata_public.json  historical release metadata
+├── Model_Output/              model code, split metadata, checks, and launchers
+│   ├── Model_Codes/
+│   ├── data/
+│   ├── tests/
+│   ├── tools/
+│   ├── run_cell_disjoint_5fold.sh
+│   ├── run_cell_disjoint_single_fold.sh
+│   └── stability_fold1_50epochs.sh
+├── run_battery_soh_dino.py    shared workflow dispatcher
+├── environment.yml
+├── requirements.txt
+├── .gitignore
+└── README.md
 ```
 
-Generated files stay outside GitHub: `Data/Raw_Data/`, `Data/Data_Process_Output/`, and `Data/Model_Output/` under the working-data root. No empty output folders are tracked.
+The two top-level folders contain the processing and model code with small metadata files. Large raw data, processed curves, AMOTF tensors, pretrained weights, and training outputs are distributed or stored separately. No empty directory is tracked.
 
 ## 3. Folder-Level Description
 
-| Path | Role |
+| Path | Contents |
 | --- | --- |
-| `Data_Process_Codes/` | Extract complete cycles, screen physical curves, and assign SOH classes. |
-| `Model_Codes/` | Build charge/discharge AMOTF tensors and train the classifier. |
-| `data/` | Preserve the ordered 20,225-row labels and five cell-disjoint splits. |
-| `tools/` | Check release inputs, splits, and sample reconciliation. |
+| `Data_Process_Output/Data_Process_Codes/` | Dataset-specific extraction, complete-cycle and physical-curve checks, SOH classification. |
+| `Data_Process_Output/data/` | Ordered 20,225-row portable label table. |
+| `Data_Process_Output/tools/` | Release input and sample-path checks. |
+| `Data_Process_Output/release_metadata_public.json` | Historical metadata from the original 2026 release. |
+| `Model_Output/Model_Codes/` | AMOTF construction, DINOv3 model training, and split generation. |
+| `Model_Output/data/` | Five cell-disjoint split files and the historical stability split file. |
+| `Model_Output/tests/` and `Model_Output/tools/` | AMOTF and split checks. |
+| `Model_Output/*.sh` | Training launchers. |
+| `run_battery_soh_dino.py` | Shared command entry point for extraction, AMOTF construction, and training. |
 
-Historical filenames remain for compatibility; **AMOTF** is the manuscript term.
+Historical Python filenames remain recognizable for compatibility; **AMOTF** and **DINOv3 ConvNeXt-Tiny** are the manuscript terms used in documentation.
 
 ## 4. Data Availability and Placement
 
-- [Original Zenodo archive](https://zenodo.org/records/20054162): unfiltered source data and historical release materials.
-- Curated Zenodo record `25044480` is prepared but not yet public. Its cycle-filtered `Raw_Data.tar.gz` and split `Data_Process_Output.tar.gz.part-*` archive will accompany that record.
-- Place source files at `<working-data-root>/Data/Raw_Data/Battery_Archive/` and processed cycles at `<working-data-root>/Data/Data_Process_Output/features/`.
+Download the current [Zenodo release, DOI: 10.5281/zenodo.25151555](https://zenodo.org/records/25151555). It provides a single `Raw_Data.tar.gz`, 69 numbered `Data_Process_Output.tar.gz.part-*` files, `README_RELEASE.md`, and `manifest.json`. The [original record](https://zenodo.org/records/20054162) remains part of the release history; use the current release for the reproducibility steps below.
 
-The source cohort has **138 cells and 314,457 recorded cycles**; screening retained **121 cells and 20,225 records**. The cycle-level reconciliation and deletion records are retained in the local release backup.
+The original seven-dataset manuscript inventory has **314,457 source-index cycles**. The released `Raw_Data.tar.gz` keeps the source-format records, except for 70 manually excluded HNEI cycle indices, giving **314,387 source-index cycles**. This is source data for rerunning the screening pipeline, rather than a package containing only the final 20,225 cycles. The processed archive contains the final curves, SOH values and classes, charge/discharge images, and AMOTF inputs. `README_RELEASE.md` documents extraction and checksums. Code and audit files are not included in this Zenodo release.
 
-## 5. Code Availability
+Extract both archives into the same working-data root:
 
-This repository contains processing and model code, lightweight labels, and split metadata. Large source data, AMOTF tensors, pretrained weights, and run outputs are stored separately.
+```bash
+mkdir -p /absolute/path/to/working-data-root
+tar -xzf Raw_Data.tar.gz -C /absolute/path/to/working-data-root
+cat Data_Process_Output.tar.gz.part-* > Data_Process_Output.tar.gz
+tar -xzf Data_Process_Output.tar.gz -C /absolute/path/to/working-data-root
+export BATTERY_SOH_DINO_DATA_ROOT=/absolute/path/to/working-data-root
+```
+
+This creates `Data/Raw_Data/Battery_Archive/` and `Data/Data_Process_Output/features/` beneath that working-data root. Generated model runs belong under `Data/Model_Output/` there; they are not GitHub-tracked files.
+
+## 5. Data Processing and Sample Definition
+
+From the GitHub repository root, use a separate scratch directory to reproduce the released sample count without overwriting archived processed inputs:
+
+```bash
+python Data_Process_Output/Data_Process_Codes/extract_Battery_Archive_feature.py \
+  --root_dir "$BATTERY_SOH_DINO_DATA_ROOT/Data/Raw_Data" \
+  --out_dir scratch/features --mode all_cycles --skip_plots
+python Data_Process_Output/Data_Process_Codes/check_charge_discharge_physics.py \
+  --root scratch/features --out_dir scratch/screening \
+  --export_csv --include_curve_only
+python Data_Process_Output/Data_Process_Codes/soh_classify_samples.py \
+  --report_xlsx scratch/screening/checked_charge_discharge_report.xlsx \
+  --meta_xlsx "$BATTERY_SOH_DINO_DATA_ROOT/Data/Raw_Data/Battery_Archive/dataset_info.xlsx" \
+  --out_dir scratch/classification --no_copy
+```
+
+For the current release, extraction indexes **314,387** cycles, identifies **44,305** complete-cycle records, physical-curve screening passes **20,236**, and SOH classification returns **20,225** samples. The final sample IDs, cell IDs, cycle indices, capacities, SOH values, and classes have been compared with the manuscript label table. The source script names are preserved even where they use older internal terminology.
 
 ## 6. Computational Environment
 
@@ -53,35 +105,50 @@ conda env create -f environment.yml
 conda activate dinov3
 ```
 
-`environment.yml` reconstructs a runnable environment; it is not an exact archive of the original experiment. `requirements.txt` supports a compatible Python 3.10 environment.
+`requirements.txt` is an alternative dependency list for a compatible Python environment. The pretrained model expected by the manuscript is `facebook/dinov3-convnext-tiny-pretrain-lvd1689m`; provide an accessible local copy through `DINO_MODEL_DIR`. The weights are not stored in GitHub or this Zenodo release.
 
 ## 7. Reproducibility Workflow
 
-1. Download and place the data. Set `BATTERY_SOH_DINO_DATA_ROOT` to the **absolute parent of `Data/`**.
-2. Check the ordered labels, sample files, and cell-disjoint splits.
-3. Build AMOTF if tensors are unavailable. Set `DINO_MODEL_DIR` to local pretrained DINOv3 ConvNeXt-Tiny weights, then train.
+After extracting the Zenodo files and activating the environment, verify the labels, sample paths, AMOTF inputs, and five cell-disjoint split files:
 
 ```bash
-export BATTERY_SOH_DINO_DATA_ROOT="/absolute/path/to/working-data-root"
-python tools/check_release_inputs.py
-python tools/check_cell_disjoint_splits.py
-python run_battery_soh_dino.py build_amotf --labels_csv data/soh_classification_results_portable.csv
-export DINO_MODEL_DIR="/absolute/path/to/dinov3-convnext-tiny"
-export RUNS_ROOT="$BATTERY_SOH_DINO_DATA_ROOT/Data/Model_Output"
-bash run_cell_disjoint_5fold.sh
+python Data_Process_Output/tools/check_release_inputs.py \
+  --data-root "$BATTERY_SOH_DINO_DATA_ROOT" --require-npz
+python Model_Output/tools/check_cell_disjoint_splits.py \
+  --labels_csv Data_Process_Output/data/soh_classification_results_portable.csv \
+  --splits_dir Model_Output/data/cell_disjoint_5fold
 ```
 
-For one fold, set `LABELS_CSV=data/soh_classification_results_portable.csv` and `SPLIT_INDICES_JSON=data/cell_disjoint_5fold/fold_0/split_indices.json`, then run `bash run_cell_disjoint_single_fold.sh`. Both launchers use 50 epochs and save checkpoints. The historical manuscript metrics have **not** been established as cell-disjoint results.
+If AMOTF files must be regenerated, run:
+
+```bash
+python run_battery_soh_dino.py build_amotf \
+  --labels_csv Data_Process_Output/data/soh_classification_results_portable.csv
+```
+
+For five-fold training, set the local model and output paths, then use the launcher:
+
+```bash
+export DINO_MODEL_DIR=/absolute/path/to/dinov3-convnext-tiny
+export RUNS_ROOT="$BATTERY_SOH_DINO_DATA_ROOT/Data/Model_Output"
+bash Model_Output/run_cell_disjoint_5fold.sh
+```
+
+The launcher uses 50 epochs per fold and the supplied cell-disjoint split files. The repository does not claim that a new run reproduces the manuscript's reported numerical metrics until that run has been verified.
 
 ## 8. Citation
 
-Tian, H.; Tang, Y.; Tao, S.; Xia, C.; Lin, Z.; Lu, M.; Zhu, J.; Mo, H. “Automated screening of large-scale retired batteries without manual labeling via a pretrained vision model beyond the battery domain.” *Energy & Environmental Science*, accepted 9 December 2026. Article DOI, volume, and pages pending.
+Tian, H.; Tang, Y.; Tao, S.; Xia, C.; Lin, Z.; Lu, M.; Zhu, J.; Mo, H. “Automated screening of large-scale retired batteries without manual labeling via a pretrained vision model beyond the battery domain.” *Energy Environ. Sci.*, 2026, DOI: 10.1039/d6ee06163j. Accepted manuscript; volume and pages pending. The DOI and citation format are stated in the publisher's proof.
 
 ```bibtex
-@unpublished{TianEtAlBatteryScreening2026,
-  author = {Tian, Haoxiang and Tang, Yining and Tao, Shengyu and Xia, Chunqiu and Lin, Zhenglong and Lu, Minyan and Zhu, Jianguo and Mo, Huadong},
-  title = {Automated screening of large-scale retired batteries without manual labeling via a pretrained vision model beyond the battery domain},
-  year = {2026},
-  note = {Accepted for publication in Energy \& Environmental Science on 9 December 2026; final bibliographic details pending}
+@article{Tian2026RetiredBatteryScreening,
+  author  = {Tian, Haoxiang and Tang, Yining and Tao, Shengyu and Xia, Chunqiu and Lin, Zhenglong and Lu, Minyan and Zhu, Jianguo and Mo, Huadong},
+  title   = {Automated screening of large-scale retired batteries without manual labeling via a pretrained vision model beyond the battery domain},
+  journal = {Energy \& Environmental Science},
+  year    = {2026},
+  doi     = {10.1039/d6ee06163j},
+  note    = {Accepted manuscript; volume and pages pending}
 }
 ```
+
+Data release: [Tian *et al.*, Zenodo, DOI: 10.5281/zenodo.25151555](https://doi.org/10.5281/zenodo.25151555).

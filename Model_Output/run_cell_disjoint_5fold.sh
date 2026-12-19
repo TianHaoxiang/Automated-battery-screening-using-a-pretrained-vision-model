@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_dir"
 
 : "${BATTERY_SOH_DINO_DATA_ROOT:?Set the parent directory containing Data/}"
@@ -10,6 +10,15 @@ cd "$repo_dir"
 
 python_bin="${DINO_PYTHON:-python}"
 run_prefix="${RUN_PREFIX:-cell_disjoint_5fold}"
+labels_csv="${LABELS_CSV:-Data_Process_Output/data/soh_classification_results_portable.csv}"
+splits_dir="${SPLITS_DIR:-Model_Output/data/cell_disjoint_5fold}"
+
+if [[ -n "${LABELS_CSV:-}" ]]; then
+  "$python_bin" Model_Output/tools/check_cell_disjoint_splits.py \
+    --splits_dir "$splits_dir" --alternate-labels-csv "$labels_csv"
+else
+  "$python_bin" Model_Output/tools/check_cell_disjoint_splits.py --splits_dir "$splits_dir"
+fi
 
 for fold in 0 1 2 3 4; do
   run_name="${run_prefix}_fold_${fold}"
@@ -19,12 +28,12 @@ for fold in 0 1 2 3 4; do
     continue
   fi
   printf 'Starting cell-disjoint fold %s\n' "$fold"
-  "$python_bin" Model_Codes/soh_dino_amotf_npz_soc_horizontal.py train \
-    --labels_csv data/soh_classification_results_portable.csv \
+  "$python_bin" Model_Output/Model_Codes/soh_dino_amotf_npz_soc_horizontal.py train \
+    --labels_csv "$labels_csv" \
     --runs_root "$RUNS_ROOT" \
     --run_name "$run_name" \
     --input_mode amotf_npz \
-    --split_indices_json "data/cell_disjoint_5fold/fold_${fold}/split_indices.json" \
+    --split_indices_json "${splits_dir}/fold_${fold}/split_indices.json" \
     --hf_model_id "$DINO_MODEL_DIR" --hf_local_only \
     --finetune_backbone --use_class_weights --backbone_lr_mult 0.1 \
     --epochs 50 --batch_size 24 --lr 5e-4 --weight_decay 1e-4 \
