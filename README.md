@@ -15,10 +15,6 @@ The current data processing route is:
 
 This repository implements the processing and modeling route shown above.
 
-One qualified charge–discharge cycle is one sample for preliminary, capacity-based state-of-health (SOH) classification. Seven public battery datasets contain 138 cells and 314,457 recorded cycles in the original manuscript inventory. Complete-cycle extraction, physical-curve screening, and SOH classification yield 20,225 cycle-level samples from 121 cells.
-
-The workflow aligns charge and discharge voltage–current curves by relative state of charge (SOC), converts each phase to an **amplitude-aware multi-span ordinal transition field (AMOTF)**, and uses a **DINOv3 ConvNeXt-Tiny** backbone with fused charge/discharge features to predict three classes: **A: SOH ≤ 0.8**, **B: 0.8 < SOH ≤ 0.9**, and **C: SOH > 0.9**. Benchmark construction and training use capacity-based SOH labels; deployment uses a single qualified cycle without additional manual labeling of battery history. A predicted class is a preliminary capacity screen, not a standalone reuse or safety decision.
-
 ## 2. Repository Structure
 
 ```text

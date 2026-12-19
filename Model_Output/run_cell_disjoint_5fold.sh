@@ -9,7 +9,16 @@ cd "$repo_dir"
 : "${RUNS_ROOT:?Set a directory for model output}"
 
 python_bin="${DINO_PYTHON:-python}"
-run_prefix="${RUN_PREFIX:-cell_disjoint_5fold}"
+field_mode="${AMOTF_FIELD_MODE:-legacy}"
+if [[ "$field_mode" != "legacy" && "$field_mode" != "dense_field_m5" ]]; then
+  printf 'Unknown AMOTF_FIELD_MODE: %s\n' "$field_mode" >&2
+  exit 2
+fi
+default_run_prefix="cell_disjoint_5fold"
+if [[ "$field_mode" == "dense_field_m5" ]]; then
+  default_run_prefix="cell_disjoint_5fold_dense_field_m5"
+fi
+run_prefix="${RUN_PREFIX:-$default_run_prefix}"
 labels_csv="${LABELS_CSV:-Data_Process_Output/data/soh_classification_results_portable.csv}"
 splits_dir="${SPLITS_DIR:-Model_Output/data/cell_disjoint_5fold}"
 
@@ -33,6 +42,7 @@ for fold in 0 1 2 3 4; do
     --runs_root "$RUNS_ROOT" \
     --run_name "$run_name" \
     --input_mode amotf_npz \
+    --field_mode "$field_mode" \
     --split_indices_json "${splits_dir}/fold_${fold}/split_indices.json" \
     --hf_model_id "$DINO_MODEL_DIR" --hf_local_only \
     --finetune_backbone --use_class_weights --backbone_lr_mult 0.1 \

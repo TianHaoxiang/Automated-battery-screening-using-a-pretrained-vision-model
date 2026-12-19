@@ -11,11 +11,20 @@ cd "$repo_dir"
 : "${SPLIT_INDICES_JSON:?Set a cell-disjoint split JSON matching that CSV}"
 
 python_bin="${DINO_PYTHON:-python}"
-run_name="${RUN_NAME:-cell_disjoint_single_fold_original_settings}"
+field_mode="${AMOTF_FIELD_MODE:-legacy}"
+if [[ "$field_mode" != "legacy" && "$field_mode" != "dense_field_m5" ]]; then
+  printf 'Unknown AMOTF_FIELD_MODE: %s\n' "$field_mode" >&2
+  exit 2
+fi
+default_run_name="cell_disjoint_single_fold_original_settings"
+if [[ "$field_mode" == "dense_field_m5" ]]; then
+  default_run_name="cell_disjoint_single_fold_dense_field_m5"
+fi
+run_name="${RUN_NAME:-$default_run_name}"
 
 exec "$python_bin" Model_Output/Model_Codes/soh_dino_amotf_npz_soc_horizontal.py train \
   --labels_csv "$LABELS_CSV" --runs_root "$RUNS_ROOT" --run_name "$run_name" \
-  --input_mode amotf_npz --split_indices_json "$SPLIT_INDICES_JSON" \
+  --input_mode amotf_npz --field_mode "$field_mode" --split_indices_json "$SPLIT_INDICES_JSON" \
   --hf_model_id "$DINO_MODEL_DIR" --hf_local_only \
   --finetune_backbone --use_class_weights --backbone_lr_mult 0.1 \
   --epochs 50 --batch_size 24 --lr 5e-4 --weight_decay 1e-4 \
