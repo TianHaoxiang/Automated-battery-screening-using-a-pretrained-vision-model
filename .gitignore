@@ -22,17 +22,16 @@ env/
 .env.*
 *.pem
 
-# Data (keep small tracked metadata only)
-data/*
-!data/soh_classification_results_portable.csv
-!data/stability_fold1_split_indices.json
-!data/cell_disjoint_5fold/
-!data/cell_disjoint_5fold/**
+# Large working data and generated outputs
 outputs/
 Data/
-Data_Process_Output/
-Model_Output/
 Raw_Data/
+/Data_Process_Output/features/
+/Data_Process_Output/scratch/
+/Model_Output/runs/
+/Model_Output/checkpoints/
+/Model_Output/outputs/
+/scratch/
 
 # Release staging (local tarballs / manifests)
 release_staging/

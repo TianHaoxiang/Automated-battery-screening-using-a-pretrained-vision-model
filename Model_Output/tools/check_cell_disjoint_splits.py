@@ -11,8 +11,10 @@ from pathlib import Path
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--labels_csv", type=Path, default=Path("data/soh_classification_results_portable.csv"))
-    parser.add_argument("--splits_dir", type=Path, default=Path("data/cell_disjoint_5fold"))
+    parser.add_argument("--labels_csv", type=Path, default=Path("Data_Process_Output/data/soh_classification_results_portable.csv"))
+    parser.add_argument("--splits_dir", type=Path, default=Path("Model_Output/data/cell_disjoint_5fold"))
+    parser.add_argument("--alternate-labels-csv", type=Path,
+                        help="Alternate NPZ paths with unchanged ordered sample metadata")
     args = parser.parse_args()
     raw = args.labels_csv.read_bytes()
     rows = list(csv.DictReader(raw.decode("utf-8-sig").splitlines()))
@@ -24,6 +26,20 @@ def main() -> int:
         problems.append("row count differs from manifest")
     if len({row["matched_cell_id"] for row in rows}) != manifest.get("n_cells"):
         problems.append("cell count differs from manifest")
+    if args.alternate_labels_csv:
+        with args.alternate_labels_csv.open(newline="", encoding="utf-8-sig") as handle:
+            alternate_rows = list(csv.DictReader(handle))
+        identity_columns = (
+            "sample_id", "matched_cell_id", "cycle_index", "nominal_capacity",
+            "measured_capacity", "soh", "assigned_class",
+        )
+        if len(alternate_rows) != len(rows):
+            problems.append("alternate input has a different sample count")
+        else:
+            for index, (expected, alternate) in enumerate(zip(rows, alternate_rows)):
+                if any(expected.get(column) != alternate.get(column) for column in identity_columns):
+                    problems.append(f"alternate input changes sample identity or labels at row {index}")
+                    break
     test_rows = Counter()
     test_cells = Counter()
     for fold in range(5):

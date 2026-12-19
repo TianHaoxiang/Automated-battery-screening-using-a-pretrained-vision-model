@@ -65,7 +65,7 @@ def _split_all_parts(p: str) -> Tuple[str, ...]:
 
 
 def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
+    return Path(__file__).resolve().parents[2]
 
 
 def _default_data_root() -> str:
@@ -181,7 +181,7 @@ def _platform_root() -> str:
     return KNOWN_LINUX_ROOTS[0]
 
 def _default_labels_csv() -> str:
-    portable = _repo_root() / "data" / "soh_classification_results_portable.csv"
+    portable = _repo_root() / "Data_Process_Output" / "data" / "soh_classification_results_portable.csv"
     if portable.exists():
         return str(portable)
     return os.path.join(
@@ -447,7 +447,7 @@ def _git_head(repo_root: Path) -> str:
 
 
 def _runtime_manifest(*, seed: int, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    repo_root = Path(__file__).resolve().parents[1]
+    repo_root = Path(__file__).resolve().parents[2]
     manifest: Dict[str, Any] = {
         "command": list(sys.argv),
         "cwd": os.getcwd(),
@@ -554,8 +554,8 @@ def build_amotf_single_modality(series: np.ndarray, m: int, tau: int, span_set: 
     return out
 
 
-def _amotf_worker(payload: Tuple[str, int, int, int, List[int], int, bool]) -> Tuple[bool, str]:
-    sample_dir, out_size, m, tau, spans, max_points, overwrite = payload
+def _amotf_worker(payload: Tuple[str, int, int, int, List[int], int, bool, str]) -> Tuple[bool, str]:
+    sample_dir, out_size, m, tau, spans, max_points, overwrite, field_mode = payload
     return build_and_save_amotf_for_sample(
         sample_dir,
         out_size=int(out_size),
@@ -564,6 +564,7 @@ def _amotf_worker(payload: Tuple[str, int, int, int, List[int], int, bool]) -> T
         spans=list(spans),
         max_points=int(max_points),
         overwrite=bool(overwrite),
+        field_mode=field_mode,
     )
 
 
@@ -1051,6 +1052,9 @@ def _load_exclude_sets(exclude_samples_txt: str, *, labels_csv: str) -> Tuple[se
     return exclude_sid_base, exclude_paths
 
 
+AMOTF_FIELD_MODE = "legacy"
+
+
 def _amotf_name_suffix(max_points: int) -> str:
     mp = int(max_points)
     if mp == 2000:
@@ -1058,9 +1062,14 @@ def _amotf_name_suffix(max_points: int) -> str:
     return f"_mp{mp}"
 
 
-def _amotf_output_paths(sample_dir: str, *, max_points: int) -> Dict[str, Path]:
-    out_dir = Path(remap_known_root(sample_dir)) / "amotf"
-    suf = _amotf_name_suffix(int(max_points))
+def _amotf_output_paths(sample_dir: str, *, max_points: int, field_mode: Optional[str] = None) -> Dict[str, Path]:
+    mode = field_mode or AMOTF_FIELD_MODE
+    if mode == "dense_field_m5":
+        out_dir = Path(remap_known_root(sample_dir)) / "amotf_v2_dense_m5"
+        suf = ""
+    else:
+        out_dir = Path(remap_known_root(sample_dir)) / "amotf"
+        suf = _amotf_name_suffix(int(max_points))
     return {
         "out_dir": out_dir,
         "c_png": out_dir / f"amotf_charge{suf}.png",
@@ -1079,11 +1088,12 @@ def build_and_save_amotf_for_sample(
     spans: List[int],
     max_points: int,
     overwrite: bool,
+    field_mode: str = "legacy",
 ) -> Tuple[bool, str]:
     curve_csv = os.path.join(sample_dir, "curve.csv")
     if not os.path.exists(curve_csv):
         return False, "missing_curve_csv"
-    paths = _amotf_output_paths(sample_dir, max_points=int(max_points))
+    paths = _amotf_output_paths(sample_dir, max_points=int(max_points), field_mode=field_mode)
     out_dir = paths["out_dir"]
     c_png = paths["c_png"]
     d_png = paths["d_png"]
@@ -1098,32 +1108,54 @@ def build_and_save_amotf_for_sample(
     ):
         return True, "exists"
 
-    curve = read_curve_csv(curve_csv)
-    if curve is None:
-        return False, "curve_parse_failed"
-    c_trip, d_trip, why = split_charge_discharge_with_soc(curve)
-    if c_trip is None or d_trip is None:
-        return False, f"split_failed:{why}"
+    if field_mode == "dense_field_m5":
+        # The complete historical implementation is in amotf_dense_field_m5.py.
+        from amotf_dense_field_m5 import encode_phase as dense_encode_phase
+        from amotf_dense_field_m5 import read_curve_csv as dense_read_curve_csv
+        from amotf_dense_field_m5 import split_charge_discharge as dense_split_phases
+
+        curve = dense_read_curve_csv(Path(curve_csv))
+        if curve is None:
+            return False, "curve_parse_failed"
+        charge, discharge = dense_split_phases(curve)
+        if charge is None or discharge is None:
+            return False, "split_failed"
+        dense_kwargs = dict(
+            m=int(m), tau=int(tau), spans=list(spans), image_size=120,
+            transition_mix=0.50, signed_mix=0.25, emd_mix=0.25,
+        )
+        try:
+            tens_c = dense_encode_phase(charge, **dense_kwargs)
+            tens_d = dense_encode_phase(discharge, **dense_kwargs)
+        except ValueError as exc:
+            return False, f"dense_encode_failed:{exc}"
+    else:
+        curve = read_curve_csv(curve_csv)
+        if curve is None:
+            return False, "curve_parse_failed"
+        c_trip, d_trip, why = split_charge_discharge_with_soc(curve)
+        if c_trip is None or d_trip is None:
+            return False, f"split_failed:{why}"
 
 
-    s_c, v_c, i_c = c_trip
-    s_d, v_d, i_d = d_trip
-    
-
-    v_c = resample_series_by_x(s_c, v_c, max_points=max_points)
-    i_c = resample_series_by_x(s_c, i_c, max_points=max_points)
-    v_d = resample_series_by_x(s_d, v_d, max_points=max_points)
-    i_d = resample_series_by_x(s_d, i_d, max_points=max_points)
-    
-
-    v_c = _norm_minmax(v_c)
-    v_d = _norm_minmax(v_d)
-    i_c = _norm_maxabs(i_c)
-    i_d = _norm_maxabs(i_d)
+        s_c, v_c, i_c = c_trip
+        s_d, v_d, i_d = d_trip
 
 
-    tens_c = build_amotf_multimodal(v_c, i_c, m=m, tau=tau, span_set=spans)
-    tens_d = build_amotf_multimodal(v_d, i_d, m=m, tau=tau, span_set=spans)
+        v_c = resample_series_by_x(s_c, v_c, max_points=max_points)
+        i_c = resample_series_by_x(s_c, i_c, max_points=max_points)
+        v_d = resample_series_by_x(s_d, v_d, max_points=max_points)
+        i_d = resample_series_by_x(s_d, i_d, max_points=max_points)
+
+
+        v_c = _norm_minmax(v_c)
+        v_d = _norm_minmax(v_d)
+        i_c = _norm_maxabs(i_c)
+        i_d = _norm_maxabs(i_d)
+
+
+        tens_c = build_amotf_multimodal(v_c, i_c, m=m, tau=tau, span_set=spans)
+        tens_d = build_amotf_multimodal(v_d, i_d, m=m, tau=tau, span_set=spans)
 
     _ensure_dir(out_dir)
     np.savez_compressed(str(c_npz), amotf=tens_c.astype(np.float32))
@@ -1160,7 +1192,14 @@ def build_amotf_images_from_csv(
     max_points: int = 2000,
     overwrite: bool = False,
     num_workers: int = 0,
+    field_mode: str = "legacy",
 ) -> int:
+    if field_mode not in {"legacy", "dense_field_m5"}:
+        raise ValueError(f"Unsupported AMOTF field mode: {field_mode}")
+    if field_mode == "dense_field_m5" and int(m) != 5:
+        raise ValueError("dense_field_m5 requires m=5")
+    global AMOTF_FIELD_MODE
+    AMOTF_FIELD_MODE = field_mode
     if spans is None:
         spans = [1, 2, 4, 8]
     rows = load_label_rows(labels_csv)
@@ -1182,6 +1221,7 @@ def build_amotf_images_from_csv(
             list(spans or []),
             int(max_points),
             bool(overwrite),
+            field_mode,
         )
         for r in rows
     ]
@@ -3737,6 +3777,7 @@ def main() -> int:
     ap_build.add_argument("--tau", type=int, default=1)
     ap_build.add_argument("--spans", type=str, default="1,2,4,8")
     ap_build.add_argument("--max_points", type=int, default=2000)
+    ap_build.add_argument("--field_mode", choices=["legacy", "dense_field_m5"], default="legacy")
     ap_build.add_argument("--overwrite", action="store_true")
     ap_build.add_argument("--num_workers", type=int, default=0)
 
@@ -3746,6 +3787,7 @@ def main() -> int:
     ap_train.add_argument("--run_name", type=str, default="")
     ap_train.add_argument("--input_mode", choices=["amotf", "amotf_npz", "png"], default="amotf_npz")
     ap_train.add_argument("--max_points", type=int, default=2000)
+    ap_train.add_argument("--field_mode", choices=["legacy", "dense_field_m5"], default="legacy")
     ap_train.add_argument("--kfold", type=int, default=5)
     ap_train.add_argument("--split_indices_json", type=str, default="")
     ap_train.add_argument("--exclude_samples_txt", type=str, default=_default_exclude_samples_txt())
@@ -3793,6 +3835,7 @@ def main() -> int:
     ap_all.add_argument("--tau", type=int, default=1)
     ap_all.add_argument("--spans", type=str, default="1,2,4,8")
     ap_all.add_argument("--max_points", type=int, default=2000)
+    ap_all.add_argument("--field_mode", choices=["legacy", "dense_field_m5"], default="legacy")
     ap_all.add_argument("--overwrite", action="store_true")
     ap_all.add_argument("--num_workers_build", type=int, default=0)
     ap_all.add_argument("--kfold", type=int, default=5)
@@ -3834,6 +3877,8 @@ def main() -> int:
     ap_all.add_argument("--hf_local_only", action="store_true")
 
     args = ap.parse_args()
+    global AMOTF_FIELD_MODE
+    AMOTF_FIELD_MODE = getattr(args, "field_mode", "legacy")
 
     if hasattr(args, "labels_csv"):
         args.labels_csv = remap_known_root(args.labels_csv)
@@ -3856,6 +3901,7 @@ def main() -> int:
             max_points=args.max_points,
             overwrite=bool(args.overwrite),
             num_workers=int(args.num_workers),
+            field_mode=args.field_mode,
         )
 
     if args.cmd == "train":
@@ -3883,6 +3929,7 @@ def main() -> int:
             max_points=int(args.max_points),
             overwrite=bool(args.overwrite),
             num_workers=int(args.num_workers_build),
+            field_mode=args.field_mode,
         )
         if rc != 0:
             LOGGER.error("build_amotf failed rc=%d", rc)
