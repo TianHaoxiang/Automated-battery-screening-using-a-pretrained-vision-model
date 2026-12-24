@@ -1305,12 +1305,13 @@ def build_and_save_amotf_for_partial_cycle(
     num_splits: int,
     partial_index: int,
     partial_phase: str,
+    field_mode: str = "legacy",
 ) -> Tuple[bool, str]:
     curve_csv = os.path.join(original_sample_dir, "curve.csv")
     if not os.path.exists(curve_csv):
         return False, "missing_curve_csv"
 
-    paths = _amotf_output_paths(partial_sample_dir, max_points=int(max_points))
+    paths = _amotf_output_paths(partial_sample_dir, max_points=int(max_points), field_mode=field_mode)
     out_dir = paths["out_dir"]
     c_png = paths["c_png"]
     d_png = paths["d_png"]
@@ -1362,8 +1363,8 @@ def build_and_save_amotf_for_partial_cycle(
     i_c = _norm_maxabs(i_c)
     i_d = _norm_maxabs(i_d)
 
-    tens_c = build_amotf_multimodal(v_c, i_c, m=m, tau=tau, span_set=spans)
-    tens_d = build_amotf_multimodal(v_d, i_d, m=m, tau=tau, span_set=spans)
+    tens_c = build_amotf_multimodal(v_c, i_c, m=m, tau=tau, span_set=spans, field_mode=field_mode)
+    tens_d = build_amotf_multimodal(v_d, i_d, m=m, tau=tau, span_set=spans, field_mode=field_mode)
 
     _ensure_dir(out_dir)
     np.savez_compressed(str(c_npz), amotf=tens_c.astype(np.float32))
@@ -1377,8 +1378,8 @@ def build_and_save_amotf_for_partial_cycle(
     return True, "ok"
 
 
-def _partial_amotf_worker(payload: Tuple[str, str, int, int, int, List[int], int, bool, int, int, str]) -> Tuple[bool, str]:
-    original_sample_dir, partial_sample_dir, out_size, m, tau, spans, max_points, overwrite, num_splits, partial_index, partial_phase = payload
+def _partial_amotf_worker(payload: Tuple[str, str, int, int, int, List[int], int, bool, int, int, str, str]) -> Tuple[bool, str]:
+    original_sample_dir, partial_sample_dir, out_size, m, tau, spans, max_points, overwrite, num_splits, partial_index, partial_phase, field_mode = payload
     return build_and_save_amotf_for_partial_cycle(
         original_sample_dir,
         partial_sample_dir,
@@ -1391,6 +1392,7 @@ def _partial_amotf_worker(payload: Tuple[str, str, int, int, int, List[int], int
         num_splits=int(num_splits),
         partial_index=int(partial_index),
         partial_phase=str(partial_phase),
+        field_mode=str(field_mode),
     )
 
 
@@ -1407,7 +1409,10 @@ def build_partial_amotf_images_from_csv(
     num_splits: int = 20,
     partial_index: int = 1,
     partial_phase: str = "charge",
+    field_mode: str = "legacy",
 ) -> int:
+    if field_mode not in {"legacy", "paper_formula"}:
+        raise ValueError(f"Unsupported partial-cycle AMOTF field mode: {field_mode}")
     if spans is None:
         spans = [1, 2, 4, 8]
     rows = load_label_rows(labels_csv)
@@ -1420,7 +1425,7 @@ def build_partial_amotf_images_from_csv(
     fail = 0
     reasons: Dict[str, int] = {}
 
-    payloads: List[Tuple[str, str, int, int, int, List[int], int, bool, int, int, str]] = []
+    payloads: List[Tuple[str, str, int, int, int, List[int], int, bool, int, int, str, str]] = []
     for r in rows:
         op = str(remap_known_root(r["original_path"]))
         pp = _partial_sample_dir(op, num_splits=int(num_splits), partial_index=int(partial_index), partial_phase=str(partial_phase))
@@ -1437,6 +1442,7 @@ def build_partial_amotf_images_from_csv(
                 int(num_splits),
                 int(partial_index),
                 str(partial_phase),
+                str(field_mode),
             )
         )
 
@@ -2440,11 +2446,13 @@ def train_dino_soh_classifier(
 
     LOGGER.info("device=%s backbone=%s", device, bb_name if bb_name else "(per-fold)")
 
+    runtime_manifest["field_mode"] = str(AMOTF_FIELD_MODE)
     with open(run_dir / "metadata.json", "w", encoding="utf-8") as f:
         json.dump(
             {
                 "labels_csv": labels_csv,
                 "input_mode": input_mode,
+                "field_mode": str(AMOTF_FIELD_MODE),
                 "max_points": int(max_points),
                 "kfold": int(1 if split_indices_json else kfold),
                 "split_indices_json": str(split_indices_json),
@@ -3440,6 +3448,7 @@ def run_partial_sweep(
                 num_splits=int(num_splits),
                 partial_index=int(pidx),
                 partial_phase=str(partial_phase),
+                field_mode=AMOTF_FIELD_MODE,
             )
             if rc_b != 0:
                 LOGGER.error("partial_build_failed pidx=%d rc=%d", int(pidx), int(rc_b))
@@ -3548,6 +3557,7 @@ def run_partial_sweep(
                     num_splits=int(num_splits),
                     partial_index=int(pidx),
                     partial_phase=str(partial_phase),
+                    field_mode=AMOTF_FIELD_MODE,
                 )
                 if rc_b != 0:
                     LOGGER.error("partial_build_failed pidx=%d rc=%d", int(pidx), int(rc_b))

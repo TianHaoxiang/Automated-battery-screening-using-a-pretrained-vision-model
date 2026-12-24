@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -29,6 +30,13 @@ def load_module(path: Path):
 
 
 class AmotfNormalizationTests(unittest.TestCase):
+    def test_partial_worker_passes_paper_mode_explicitly(self) -> None:
+        module = load_module(ROOT / "Model_Codes" / "soh_dino_amotf_npz_horiz_train_core.py")
+        payload = ("source", "partial", 0, 5, 1, [1, 2, 4, 8], 2000, False, 20, 1, "charge", "paper_formula")
+        with patch.object(module, "build_and_save_amotf_for_partial_cycle", return_value=(True, "ok")) as build:
+            self.assertEqual(module._partial_amotf_worker(payload), (True, "ok"))
+        self.assertEqual(build.call_args.kwargs["field_mode"], "paper_formula")
+
     def test_paper_formula_is_selectable_and_keeps_legacy_default(self) -> None:
         series = np.array([0.0, 1.0, 2.0, 1.0, 0.0, 2.0])
         for path in TRAIN_SCRIPTS:

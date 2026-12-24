@@ -2310,11 +2310,13 @@ def train_dino_soh_classifier(
 
     LOGGER.info("device=%s backbone=%s", device, bb_name if bb_name else "(per-fold)")
 
+    runtime_manifest["field_mode"] = str(AMOTF_FIELD_MODE)
     with open(run_dir / "metadata.json", "w", encoding="utf-8") as f:
         json.dump(
             {
                 "labels_csv": labels_csv,
                 "input_mode": input_mode,
+                "field_mode": str(AMOTF_FIELD_MODE),
                 "max_points": int(max_points),
                 "kfold": int(1 if split_indices_json else kfold),
                 "split_indices_json": str(split_indices_json),

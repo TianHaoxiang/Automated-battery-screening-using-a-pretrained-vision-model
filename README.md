@@ -75,6 +75,8 @@ To train on those generated inputs, set `AMOTF_FIELD_MODE=paper_formula` before 
 
 Download the current [Zenodo release, DOI: 10.5281/zenodo.25151555](https://zenodo.org/records/25151555). It provides a single `Raw_Data.tar.gz`, 69 numbered `Data_Process_Output.tar.gz.part-*` files, `README_RELEASE.md`, and `manifest.json`. The [original record](https://zenodo.org/records/20054162) remains part of the release history; use the current release for the reproducibility steps below. The old DOI and 20,295-count paths in `Data_Process_Output/release_metadata_public.json` describe that historical release, not the current dataset.
 
+If the downloaded Zenodo `README_RELEASE.md` shows commands beginning with `python Data_Process_Codes/`, use the corrected repository paths under `Data_Process_Output/Data_Process_Codes/` in Section 5 below.
+
 The original seven-dataset manuscript inventory has **314,457 source-index cycles**. The released `Raw_Data.tar.gz` keeps the source-format records, except for 70 manually excluded HNEI cycle indices, giving **314,387 source-index cycles**. This is source data for rerunning the screening pipeline, rather than a package containing only the final 20,225 cycles. The processed archive contains the final curves, SOH values and classes, charge/discharge images, and AMOTF inputs. `README_RELEASE.md` documents extraction and checksums. Code and audit files are not included in this Zenodo release.
 
 Extract both archives into the same working-data root:
