@@ -35,11 +35,14 @@ This repository implements the processing and modeling route shown above.
 ├── run_battery_soh_dino.py    shared workflow dispatcher
 ├── environment.yml
 ├── requirements.txt
+├── LICENSE
 ├── .gitignore
 └── README.md
 ```
 
 The two top-level folders contain the processing and model code with small metadata files. Large raw data, processed curves, AMOTF tensors, pretrained weights, and training outputs are distributed or stored separately. No empty directory is tracked.
+
+The source code is released under the [MIT License](LICENSE). The Zenodo dataset and upstream battery datasets have their own data-use terms; consult those records before reusing the data.
 
 ## 3. Folder-Level Description
 
@@ -70,6 +73,10 @@ python run_battery_soh_dino.py build_amotf \
 ```
 
 To train on those generated inputs, set `AMOTF_FIELD_MODE=scalar_span_log` before using the cell-disjoint launchers below. Leave that variable unset for the original implementation.
+
+The default model keeps the existing two-layer 1×1 convolution/GELU channel adapter (`CHAN_PROJ=mlp`) and linear classifier (`HEAD_MODE=linear`). Two independent alternatives are available: `CHAN_PROJ=conv_sigmoid` selects one 1×1 convolution followed by sigmoid, and `HEAD_MODE=norm_dropout_linear` selects LayerNorm, dropout (`p=0.1`), then a linear classifier. For example, after building the desired AMOTF inputs, run `CHAN_PROJ=conv_sigmoid HEAD_MODE=norm_dropout_linear bash Model_Output/run_cell_disjoint_5fold.sh`. These alternatives are separate configurations; the manuscript metrics have not been verified for them.
+
+The SOH-classification source names its internal denominator `initial_capacity` to match the manuscript formula. It continues to read the same metadata capacity values and to write the published `nominal_capacity` CSV column, so this naming change does not alter SOH values, class labels, or split-file checksums.
 
 ## 4. Data Availability and Placement
 

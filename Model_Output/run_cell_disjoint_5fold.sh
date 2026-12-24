@@ -10,8 +10,18 @@ cd "$repo_dir"
 
 python_bin="${DINO_PYTHON:-python}"
 field_mode="${AMOTF_FIELD_MODE:-legacy}"
+chan_proj="${CHAN_PROJ:-mlp}"
+head_mode="${HEAD_MODE:-linear}"
 if [[ "$field_mode" != "legacy" && "$field_mode" != "dense_field_m5" && "$field_mode" != "scalar_span_log" ]]; then
   printf 'Unknown AMOTF_FIELD_MODE: %s\n' "$field_mode" >&2
+  exit 2
+fi
+if [[ "$chan_proj" != "mlp" && "$chan_proj" != "linear" && "$chan_proj" != "conv_sigmoid" ]]; then
+  printf 'Unknown CHAN_PROJ: %s\n' "$chan_proj" >&2
+  exit 2
+fi
+if [[ "$head_mode" != "linear" && "$head_mode" != "norm_dropout_linear" ]]; then
+  printf 'Unknown HEAD_MODE: %s\n' "$head_mode" >&2
   exit 2
 fi
 default_run_prefix="cell_disjoint_5fold"
@@ -20,6 +30,9 @@ if [[ "$field_mode" == "dense_field_m5" ]]; then
 fi
 if [[ "$field_mode" == "scalar_span_log" ]]; then
   default_run_prefix="cell_disjoint_5fold_scalar_span_log"
+fi
+if [[ "$chan_proj" != "mlp" || "$head_mode" != "linear" ]]; then
+  default_run_prefix="${default_run_prefix}_${chan_proj}_${head_mode}"
 fi
 run_prefix="${RUN_PREFIX:-$default_run_prefix}"
 labels_csv="${LABELS_CSV:-Data_Process_Output/data/soh_classification_results_portable.csv}"
@@ -46,6 +59,7 @@ for fold in 0 1 2 3 4; do
     --run_name "$run_name" \
     --input_mode amotf_npz \
     --field_mode "$field_mode" \
+    --chan_proj "$chan_proj" --head_mode "$head_mode" \
     --split_indices_json "${splits_dir}/fold_${fold}/split_indices.json" \
     --hf_model_id "$DINO_MODEL_DIR" --hf_local_only \
     --finetune_backbone --use_class_weights --backbone_lr_mult 0.1 \

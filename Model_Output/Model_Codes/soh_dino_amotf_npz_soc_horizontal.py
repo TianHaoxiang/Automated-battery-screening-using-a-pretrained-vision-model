@@ -1923,6 +1923,7 @@ def _build_model(
     chan_hidden: int = 0,
     chan_norm: str = "group",
     chan_dropout: float = 0.0,
+    head_mode: str = "linear",
     dropout: float = 0.1,
     img_size: int = 224,
     input_channels: int = 3,
@@ -1963,7 +1964,9 @@ def _build_model(
             return nn.GroupNorm(num_groups=_pick_gn_groups(int(c)), num_channels=int(c))
         return nn.Identity()
 
-    if in_ch == 3:
+    if chan_proj == "conv_sigmoid":
+        chan = nn.Sequential(nn.Conv2d(in_ch, 3, kernel_size=1, bias=True), nn.Sigmoid())
+    elif in_ch == 3:
         chan = nn.Identity()
     else:
         if chan_proj in ("linear", "conv", "1x1"):
@@ -2033,7 +2036,12 @@ def _build_model(
 
     in_dim = fdim * 2 if fusion == "concat" else fdim
 
-    head = nn.Linear(in_dim, 3)
+    if head_mode == "norm_dropout_linear":
+        head = nn.Sequential(nn.LayerNorm(in_dim), nn.Dropout(p=float(dropout)), nn.Linear(in_dim, 3))
+    elif head_mode == "linear":
+        head = nn.Linear(in_dim, 3)
+    else:
+        raise ValueError(f"Unsupported classifier head mode: {head_mode}")
 
     class Cls(nn.Module):
         def __init__(self, feat, head, prep, fusion):
@@ -2366,6 +2374,7 @@ def train_dino_soh_classifier(
     chan_hidden: int = 0,
     chan_norm: str = "group",
     chan_dropout: float = 0.0,
+    head_mode: str = "linear",
     npz_norm: str = "log1p_minmax",
     npz_global_max_log: float = 10.0,
     use_lora: bool = False,
@@ -2667,6 +2676,7 @@ def train_dino_soh_classifier(
                 "chan_hidden": int(chan_hidden),
                 "chan_norm": str(chan_norm),
                 "chan_dropout": float(chan_dropout),
+                "head_mode": str(head_mode),
                 "npz_norm": str(npz_norm),
                 "npz_global_max_log": float(npz_global_max_log),
                 "npz_cache_mode": str(npz_cache_mode_eff),
@@ -3019,6 +3029,7 @@ def train_dino_soh_classifier(
             chan_hidden=int(chan_hidden),
             chan_norm=str(chan_norm),
             chan_dropout=float(chan_dropout),
+            head_mode=str(head_mode),
             img_size=int(img_size),
             input_channels=ds_in_ch,
         )
@@ -3170,6 +3181,8 @@ def train_dino_soh_classifier(
             "hf_model_id": str(hf_model_id),
             "hf_local_only": bool(hf_local_only),
         }
+        if head_mode != "linear":
+            checkpoint_config["head_mode"] = str(head_mode)
         config_fingerprint = hashlib.sha256(json.dumps(checkpoint_config, sort_keys=True).encode("utf-8")).hexdigest()
 
         best_score = -1e9
@@ -3801,7 +3814,8 @@ def main() -> int:
     ap_train.add_argument("--val_ratio", type=float, default=0.2)
     ap_train.add_argument("--metric_for_best", choices=["macro_f1", "acc"], default="macro_f1")
     ap_train.add_argument("--confidence_gap_threshold", type=float, default=0.3)
-    ap_train.add_argument("--chan_proj", choices=["mlp", "linear"], default="mlp")
+    ap_train.add_argument("--chan_proj", choices=["mlp", "linear", "conv_sigmoid"], default="mlp")
+    ap_train.add_argument("--head_mode", choices=["linear", "norm_dropout_linear"], default="linear")
     ap_train.add_argument("--chan_hidden", type=int, default=0)
     ap_train.add_argument("--chan_norm", choices=["group", "none"], default="group")
     ap_train.add_argument("--chan_dropout", type=float, default=0.0)
@@ -3867,7 +3881,8 @@ def main() -> int:
     ap_all.add_argument("--val_ratio", type=float, default=0.2)
     ap_all.add_argument("--metric_for_best", choices=["macro_f1", "acc"], default="macro_f1")
     ap_all.add_argument("--confidence_gap_threshold", type=float, default=0.3)
-    ap_all.add_argument("--chan_proj", choices=["mlp", "linear"], default="mlp")
+    ap_all.add_argument("--chan_proj", choices=["mlp", "linear", "conv_sigmoid"], default="mlp")
+    ap_all.add_argument("--head_mode", choices=["linear", "norm_dropout_linear"], default="linear")
     ap_all.add_argument("--chan_hidden", type=int, default=0)
     ap_all.add_argument("--chan_norm", choices=["group", "none"], default="group")
     ap_all.add_argument("--chan_dropout", type=float, default=0.0)
@@ -3991,6 +4006,7 @@ def main() -> int:
             confidence_gap_threshold=float(args.confidence_gap_threshold),
             finetune_backbone=bool(args.finetune_backbone),
             chan_proj=str(getattr(args, "chan_proj", "mlp")),
+            head_mode=str(getattr(args, "head_mode", "linear")),
             chan_hidden=int(getattr(args, "chan_hidden", 0)),
             chan_norm=str(getattr(args, "chan_norm", "group")),
             chan_dropout=float(getattr(args, "chan_dropout", 0.0)),
@@ -4042,6 +4058,7 @@ def main() -> int:
             confidence_gap_threshold=float(args.confidence_gap_threshold),
             finetune_backbone=bool(args.finetune_backbone),
             chan_proj=str(getattr(args, "chan_proj", "mlp")),
+            head_mode=str(getattr(args, "head_mode", "linear")),
             chan_hidden=int(getattr(args, "chan_hidden", 0)),
             chan_norm=str(getattr(args, "chan_norm", "group")),
             chan_dropout=float(getattr(args, "chan_dropout", 0.0)),
