@@ -267,8 +267,6 @@ def main() -> int:
         base_id = _extract_base_id(sample_id)
         base_key = _norm_key(base_id)
 
-        # The release uses the metadata capacity as the initial-capacity reference.
-        # Keep the published nominal_capacity column name for data compatibility.
         initial_capacity = cap_map.get(base_key)
         matched_cell_id = key_to_cellid.get(base_key)
 

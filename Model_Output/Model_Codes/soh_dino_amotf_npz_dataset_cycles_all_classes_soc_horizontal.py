@@ -597,7 +597,7 @@ def calculate_emd_weight(window_a_sorted: np.ndarray, window_b_sorted: np.ndarra
 
 
 def build_amotf_single_modality(series: np.ndarray, m: int, tau: int, span_set: List[int], field_mode: str = "legacy") -> np.ndarray:
-    """Build weighted ordinal transitions; legacy preserves published model inputs."""
+    """Build weighted ordinal transitions."""
     if field_mode not in {"legacy", "scalar_span_log"}:
         raise ValueError(f"Unsupported AMOTF transition mode: {field_mode}")
 
@@ -635,14 +635,12 @@ def build_amotf_single_modality(series: np.ndarray, m: int, tau: int, span_set: 
             w_src = windows_sorted[t]
             w_tgt = windows_sorted[t + s]
             if field_mode == "scalar_span_log":
-                # Paper eqs. (7)-(8): scalar difference at transition span k.
                 delta = abs(float(x[t + s]) - float(x[t]))
                 weight = 1.0 + math.log1p(delta)
             else:
                 weight = calculate_emd_weight(w_src, w_tgt)
             mat[src, tgt] += weight
         if field_mode == "scalar_span_log":
-            # Paper text following eq. (6): row-normalized transition matrix.
             row_sums = mat.sum(axis=1, keepdims=True)
             np.divide(mat, row_sums, out=mat, where=row_sums > 0)
     return out

@@ -35,14 +35,11 @@ This repository implements the processing and modeling route shown above.
 ├── run_battery_soh_dino.py    shared workflow dispatcher
 ├── environment.yml
 ├── requirements.txt
-├── LICENSE
 ├── .gitignore
 └── README.md
 ```
 
 The two top-level folders contain the processing and model code with small metadata files. Large raw data, processed curves, AMOTF tensors, pretrained weights, and training outputs are distributed or stored separately. No empty directory is tracked.
-
-The source code is released under the [MIT License](LICENSE). The Zenodo dataset and upstream battery datasets have their own data-use terms; consult those records before reusing the data.
 
 ## 3. Folder-Level Description
 
@@ -58,31 +55,9 @@ The source code is released under the [MIT License](LICENSE). The Zenodo dataset
 | `Model_Output/*.sh` | Training launchers. |
 | `run_battery_soh_dino.py` | Shared command entry point for extraction, AMOTF construction, and training. |
 
-Historical Python filenames remain recognizable for compatibility; **AMOTF** and **DINOv3 ConvNeXt-Tiny** are the manuscript terms used in documentation.
-
-### AMOTF construction choices
-
-The default `--field_mode legacy` preserves the repository's existing weighted-count implementation and the layout of the released AMOTF inputs. `--field_mode scalar_span_log` is an optional implementation of the manuscript's scalar span difference and row-normalized transition matrices. It uses `D_t^(k) = |s(t+k)-s(t)|` and the explicit logarithmic weight `w(D) = 1 + log(1+D)` on the preprocessed signal. This choice specifies the manuscript's otherwise unspecified logarithmic weight; it is an alternative method and has not been used to verify the reported metrics. Its output goes to a separate `amotf_scalar_span_log/` directory, so it does not replace the released inputs.
-
-After placing the Zenodo data under `BATTERY_SOH_DINO_DATA_ROOT`, build the optional representation with:
-
-```bash
-python run_battery_soh_dino.py build_amotf \
-  --labels_csv Data_Process_Output/data/soh_classification_results_portable.csv \
-  --field_mode scalar_span_log
-```
-
-To train on those generated inputs, set `AMOTF_FIELD_MODE=scalar_span_log` before using the cell-disjoint launchers below. Leave that variable unset for the original implementation.
-
-The default model keeps the existing two-layer 1×1 convolution/GELU channel adapter (`CHAN_PROJ=mlp`) and linear classifier (`HEAD_MODE=linear`). Two independent alternatives are available: `CHAN_PROJ=conv_sigmoid` selects one 1×1 convolution followed by sigmoid, and `HEAD_MODE=norm_dropout_linear` selects LayerNorm, dropout (`p=0.1`), then a linear classifier. For example, after building the desired AMOTF inputs, run `CHAN_PROJ=conv_sigmoid HEAD_MODE=norm_dropout_linear bash Model_Output/run_cell_disjoint_5fold.sh`. These alternatives are separate configurations; the manuscript metrics have not been verified for them.
-
-The SOH-classification source names its internal denominator `initial_capacity` to match the manuscript formula. It continues to read the same metadata capacity values and to write the published `nominal_capacity` CSV column, so this naming change does not alter SOH values, class labels, or split-file checksums.
-
 ## 4. Data Availability and Placement
 
-Download the current [Zenodo release, DOI: 10.5281/zenodo.25151555](https://zenodo.org/records/25151555). It provides a single `Raw_Data.tar.gz`, 69 numbered `Data_Process_Output.tar.gz.part-*` files, `README_RELEASE.md`, and `manifest.json`. The [original record](https://zenodo.org/records/20054162) remains part of the release history; use the current release for the reproducibility steps below. The old DOI and 20,295-count paths in `Data_Process_Output/release_metadata_public.json` describe that historical release, not the current dataset.
-
-If the downloaded Zenodo `README_RELEASE.md` shows commands beginning with `python Data_Process_Codes/`, use the corrected repository paths under `Data_Process_Output/Data_Process_Codes/` in Section 5 below.
+Download the current [Zenodo release, DOI: 10.5281/zenodo.25151555](https://zenodo.org/records/25151555). It provides a single `Raw_Data.tar.gz`, 69 numbered `Data_Process_Output.tar.gz.part-*` files, `README_RELEASE.md`, and `manifest.json`. The [original record](https://zenodo.org/records/20054162) remains part of the release history; use the current release for the reproducibility steps below.
 
 The original seven-dataset manuscript inventory has **314,457 source-index cycles**. The released `Raw_Data.tar.gz` keeps the source-format records, except for 70 manually excluded HNEI cycle indices, giving **314,387 source-index cycles**. This is source data for rerunning the screening pipeline, rather than a package containing only the final 20,225 cycles. The processed archive contains the final curves, SOH values and classes, charge/discharge images, and AMOTF inputs. `README_RELEASE.md` documents extraction and checksums. Code and audit files are not included in this Zenodo release.
 
@@ -115,7 +90,7 @@ python Data_Process_Output/Data_Process_Codes/soh_classify_samples.py \
   --out_dir scratch/classification --no_copy
 ```
 
-For the current release, extraction indexes **314,387** cycles, identifies **44,305** complete-cycle records, physical-curve screening passes **20,236**, and SOH classification returns **20,225** samples. The final sample IDs, cell IDs, cycle indices, capacities, SOH values, and classes have been compared with the manuscript label table. The source script names are preserved even where they use older internal terminology.
+For the current release, extraction indexes **314,387** cycles, identifies **44,305** complete-cycle records, physical-curve screening passes **20,236**, and SOH classification returns **20,225** samples. The final sample IDs, cell IDs, cycle indices, capacities, SOH values, and classes have been compared with the manuscript label table.
 
 ## 6. Computational Environment
 
@@ -153,7 +128,7 @@ export RUNS_ROOT="$BATTERY_SOH_DINO_DATA_ROOT/Data/Model_Output"
 bash Model_Output/run_cell_disjoint_5fold.sh
 ```
 
-The launcher uses 50 epochs per fold and the supplied cell-disjoint split files. The repository does not claim that a new run reproduces the manuscript's reported numerical metrics until that run has been verified.
+The launcher uses 50 epochs per fold and the supplied cell-disjoint split files.
 
 ## 8. Citation
 
