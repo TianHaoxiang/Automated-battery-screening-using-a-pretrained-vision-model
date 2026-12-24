@@ -12,13 +12,16 @@ cd "$repo_dir"
 
 python_bin="${DINO_PYTHON:-python}"
 field_mode="${AMOTF_FIELD_MODE:-legacy}"
-if [[ "$field_mode" != "legacy" && "$field_mode" != "dense_field_m5" ]]; then
+if [[ "$field_mode" != "legacy" && "$field_mode" != "dense_field_m5" && "$field_mode" != "paper_formula" ]]; then
   printf 'Unknown AMOTF_FIELD_MODE: %s\n' "$field_mode" >&2
   exit 2
 fi
 default_run_name="cell_disjoint_single_fold_original_settings"
 if [[ "$field_mode" == "dense_field_m5" ]]; then
   default_run_name="cell_disjoint_single_fold_dense_field_m5"
+fi
+if [[ "$field_mode" == "paper_formula" ]]; then
+  default_run_name="cell_disjoint_single_fold_paper_formula"
 fi
 run_name="${RUN_NAME:-$default_run_name}"
 

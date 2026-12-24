@@ -57,9 +57,23 @@ The two top-level folders contain the processing and model code with small metad
 
 Historical Python filenames remain recognizable for compatibility; **AMOTF** and **DINOv3 ConvNeXt-Tiny** are the manuscript terms used in documentation.
 
+### AMOTF construction choices
+
+The default `--field_mode legacy` preserves the repository's existing weighted-count implementation and the layout of the released AMOTF inputs. `--field_mode paper_formula` is an optional implementation of the manuscript's scalar span difference and row-normalized transition matrices. It uses `D_t^(k) = |s(t+k)-s(t)|` and the explicit logarithmic weight `w(D) = 1 + log(1+D)` on the preprocessed signal. This choice specifies the manuscript's otherwise unspecified logarithmic weight; it is an alternative method and has not been used to verify the reported metrics. Its output goes to a separate `amotf_paper_formula/` directory, so it does not replace the released inputs.
+
+After placing the Zenodo data under `BATTERY_SOH_DINO_DATA_ROOT`, build the optional representation with:
+
+```bash
+python run_battery_soh_dino.py build_amotf \
+  --labels_csv Data_Process_Output/data/soh_classification_results_portable.csv \
+  --field_mode paper_formula
+```
+
+To train on those generated inputs, set `AMOTF_FIELD_MODE=paper_formula` before using the cell-disjoint launchers below. Leave that variable unset for the original implementation.
+
 ## 4. Data Availability and Placement
 
-Download the current [Zenodo release, DOI: 10.5281/zenodo.25151555](https://zenodo.org/records/25151555). It provides a single `Raw_Data.tar.gz`, 69 numbered `Data_Process_Output.tar.gz.part-*` files, `README_RELEASE.md`, and `manifest.json`. The [original record](https://zenodo.org/records/20054162) remains part of the release history; use the current release for the reproducibility steps below.
+Download the current [Zenodo release, DOI: 10.5281/zenodo.25151555](https://zenodo.org/records/25151555). It provides a single `Raw_Data.tar.gz`, 69 numbered `Data_Process_Output.tar.gz.part-*` files, `README_RELEASE.md`, and `manifest.json`. The [original record](https://zenodo.org/records/20054162) remains part of the release history; use the current release for the reproducibility steps below. The old DOI and 20,295-count paths in `Data_Process_Output/release_metadata_public.json` describe that historical release, not the current dataset.
 
 The original seven-dataset manuscript inventory has **314,457 source-index cycles**. The released `Raw_Data.tar.gz` keeps the source-format records, except for 70 manually excluded HNEI cycle indices, giving **314,387 source-index cycles**. This is source data for rerunning the screening pipeline, rather than a package containing only the final 20,225 cycles. The processed archive contains the final curves, SOH values and classes, charge/discharge images, and AMOTF inputs. `README_RELEASE.md` documents extraction and checksums. Code and audit files are not included in this Zenodo release.
 

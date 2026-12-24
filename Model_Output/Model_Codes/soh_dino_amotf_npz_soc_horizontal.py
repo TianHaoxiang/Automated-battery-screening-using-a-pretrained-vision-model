@@ -733,7 +733,10 @@ def calculate_emd_weight(window_a_sorted: np.ndarray, window_b_sorted: np.ndarra
     return 1.0 + float(emd)
 
 
-def build_amotf_single_modality(series: np.ndarray, m: int, tau: int, span_set: List[int]) -> np.ndarray:
+def build_amotf_single_modality(series: np.ndarray, m: int, tau: int, span_set: List[int], field_mode: str = "legacy") -> np.ndarray:
+    """Build weighted ordinal transitions; legacy preserves published model inputs."""
+    if field_mode not in {"legacy", "paper_formula"}:
+        raise ValueError(f"Unsupported AMOTF transition mode: {field_mode}")
 
     x = np.asarray(series, dtype=float)
     x = x[np.isfinite(x)]
@@ -768,8 +771,17 @@ def build_amotf_single_modality(series: np.ndarray, m: int, tau: int, span_set: 
 
             w_src = windows_sorted[t]
             w_tgt = windows_sorted[t + s]
-            weight = calculate_emd_weight(w_src, w_tgt)
+            if field_mode == "paper_formula":
+                # Paper eqs. (7)-(8): scalar difference at transition span k.
+                delta = abs(float(x[t + s]) - float(x[t]))
+                weight = 1.0 + math.log1p(delta)
+            else:
+                weight = calculate_emd_weight(w_src, w_tgt)
             mat[src, tgt] += weight
+        if field_mode == "paper_formula":
+            # Paper text following eq. (6): row-normalized transition matrix.
+            row_sums = mat.sum(axis=1, keepdims=True)
+            np.divide(mat, row_sums, out=mat, where=row_sums > 0)
     return out
 
 
@@ -787,9 +799,9 @@ def _amotf_worker(payload: Tuple[str, int, int, int, List[int], int, bool, str])
     )
 
 
-def build_amotf_multimodal(voltage: np.ndarray, current: np.ndarray, m: int, tau: int, span_set: List[int]) -> np.ndarray:
-    av = build_amotf_single_modality(voltage, m, tau, span_set)
-    ai = build_amotf_single_modality(current, m, tau, span_set)
+def build_amotf_multimodal(voltage: np.ndarray, current: np.ndarray, m: int, tau: int, span_set: List[int], field_mode: str = "legacy") -> np.ndarray:
+    av = build_amotf_single_modality(voltage, m, tau, span_set, field_mode=field_mode)
+    ai = build_amotf_single_modality(current, m, tau, span_set, field_mode=field_mode)
     return np.concatenate([av, ai], axis=2)
 
 
@@ -1293,6 +1305,9 @@ def _amotf_output_paths(sample_dir: str, *, max_points: int, field_mode: Optiona
     if mode == "dense_field_m5":
         out_dir = Path(remap_known_root(sample_dir)) / "amotf_v2_dense_m5"
         suf = ""
+    elif mode == "paper_formula":
+        out_dir = Path(remap_known_root(sample_dir)) / "amotf_paper_formula"
+        suf = _amotf_name_suffix(int(max_points))
     else:
         out_dir = Path(remap_known_root(sample_dir)) / "amotf"
         suf = _amotf_name_suffix(int(max_points))
@@ -1380,8 +1395,8 @@ def build_and_save_amotf_for_sample(
         i_d = _norm_maxabs(i_d)
 
 
-        tens_c = build_amotf_multimodal(v_c, i_c, m=m, tau=tau, span_set=spans)
-        tens_d = build_amotf_multimodal(v_d, i_d, m=m, tau=tau, span_set=spans)
+        tens_c = build_amotf_multimodal(v_c, i_c, m=m, tau=tau, span_set=spans, field_mode=field_mode)
+        tens_d = build_amotf_multimodal(v_d, i_d, m=m, tau=tau, span_set=spans, field_mode=field_mode)
 
     _ensure_dir(out_dir)
     np.savez_compressed(str(c_npz), amotf=tens_c.astype(np.float32))
@@ -1420,7 +1435,7 @@ def build_amotf_images_from_csv(
     num_workers: int = 0,
     field_mode: str = "legacy",
 ) -> int:
-    if field_mode not in {"legacy", "dense_field_m5"}:
+    if field_mode not in {"legacy", "dense_field_m5", "paper_formula"}:
         raise ValueError(f"Unsupported AMOTF field mode: {field_mode}")
     if field_mode == "dense_field_m5" and int(m) != 5:
         raise ValueError("dense_field_m5 requires m=5")
@@ -3751,7 +3766,7 @@ def main() -> int:
     ap_build.add_argument("--tau", type=int, default=1)
     ap_build.add_argument("--spans", type=str, default="1,2,4,8")
     ap_build.add_argument("--max_points", type=int, default=2000)
-    ap_build.add_argument("--field_mode", choices=["legacy", "dense_field_m5"], default="legacy")
+    ap_build.add_argument("--field_mode", choices=["legacy", "dense_field_m5", "paper_formula"], default="legacy")
     ap_build.add_argument("--overwrite", action="store_true")
     ap_build.add_argument("--num_workers", type=int, default=0)
 
@@ -3761,7 +3776,7 @@ def main() -> int:
     ap_train.add_argument("--run_name", type=str, default="")
     ap_train.add_argument("--input_mode", choices=["amotf", "amotf_npz", "png"], default="amotf_npz")
     ap_train.add_argument("--max_points", type=int, default=2000)
-    ap_train.add_argument("--field_mode", choices=["legacy", "dense_field_m5"], default="legacy")
+    ap_train.add_argument("--field_mode", choices=["legacy", "dense_field_m5", "paper_formula"], default="legacy")
     ap_train.add_argument("--kfold", type=int, default=5)
     ap_train.add_argument("--split_indices_json", type=str, default="")
     ap_train.add_argument("--allow_cell_overlap", action="store_true", help="Only for reproducing historical cycle-level splits")
@@ -3825,7 +3840,7 @@ def main() -> int:
     ap_all.add_argument("--tau", type=int, default=1)
     ap_all.add_argument("--spans", type=str, default="1,2,4,8")
     ap_all.add_argument("--max_points", type=int, default=2000)
-    ap_all.add_argument("--field_mode", choices=["legacy", "dense_field_m5"], default="legacy")
+    ap_all.add_argument("--field_mode", choices=["legacy", "dense_field_m5", "paper_formula"], default="legacy")
     ap_all.add_argument("--overwrite", action="store_true")
     ap_all.add_argument("--num_workers_build", type=int, default=0)
     ap_all.add_argument("--kfold", type=int, default=5)

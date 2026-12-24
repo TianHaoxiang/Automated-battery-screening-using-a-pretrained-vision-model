@@ -29,6 +29,25 @@ def load_module(path: Path):
 
 
 class AmotfNormalizationTests(unittest.TestCase):
+    def test_paper_formula_is_selectable_and_keeps_legacy_default(self) -> None:
+        series = np.array([0.0, 1.0, 2.0, 1.0, 0.0, 2.0])
+        for path in TRAIN_SCRIPTS:
+            with self.subTest(script=path.name):
+                module = load_module(path)
+                default = module.build_amotf_single_modality(series, 2, 1, [1])
+                legacy = module.build_amotf_single_modality(series, 2, 1, [1], field_mode="legacy")
+                np.testing.assert_array_equal(default, legacy)
+
+                paper = module.build_amotf_single_modality(series, 2, 1, [1], field_mode="paper_formula")
+                expected = np.zeros((2, 2, 1), dtype=np.float32)
+                patterns = [module.get_permutation_index(series[i : i + 2]) for i in range(5)]
+                for t in range(4):
+                    expected[patterns[t], patterns[t + 1], 0] += 1.0 + np.log1p(abs(series[t + 1] - series[t]))
+                row_sums = expected[:, :, 0].sum(axis=1, keepdims=True)
+                np.divide(expected[:, :, 0], row_sums, out=expected[:, :, 0], where=row_sums > 0)
+                np.testing.assert_allclose(paper, expected, rtol=1e-6, atol=1e-6)
+                self.assertNotEqual(module._amotf_output_paths("sample", max_points=2000, field_mode="legacy")["out_dir"], module._amotf_output_paths("sample", max_points=2000, field_mode="paper_formula")["out_dir"])
+
     def test_all_entry_points_default_to_log1p_per_channel_minmax(self) -> None:
         tensor = np.stack(
             [
