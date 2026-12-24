@@ -59,17 +59,17 @@ Historical Python filenames remain recognizable for compatibility; **AMOTF** and
 
 ### AMOTF construction choices
 
-The default `--field_mode legacy` preserves the repository's existing weighted-count implementation and the layout of the released AMOTF inputs. `--field_mode paper_formula` is an optional implementation of the manuscript's scalar span difference and row-normalized transition matrices. It uses `D_t^(k) = |s(t+k)-s(t)|` and the explicit logarithmic weight `w(D) = 1 + log(1+D)` on the preprocessed signal. This choice specifies the manuscript's otherwise unspecified logarithmic weight; it is an alternative method and has not been used to verify the reported metrics. Its output goes to a separate `amotf_paper_formula/` directory, so it does not replace the released inputs.
+The default `--field_mode legacy` preserves the repository's existing weighted-count implementation and the layout of the released AMOTF inputs. `--field_mode scalar_span_log` is an optional implementation of the manuscript's scalar span difference and row-normalized transition matrices. It uses `D_t^(k) = |s(t+k)-s(t)|` and the explicit logarithmic weight `w(D) = 1 + log(1+D)` on the preprocessed signal. This choice specifies the manuscript's otherwise unspecified logarithmic weight; it is an alternative method and has not been used to verify the reported metrics. Its output goes to a separate `amotf_scalar_span_log/` directory, so it does not replace the released inputs.
 
 After placing the Zenodo data under `BATTERY_SOH_DINO_DATA_ROOT`, build the optional representation with:
 
 ```bash
 python run_battery_soh_dino.py build_amotf \
   --labels_csv Data_Process_Output/data/soh_classification_results_portable.csv \
-  --field_mode paper_formula
+  --field_mode scalar_span_log
 ```
 
-To train on those generated inputs, set `AMOTF_FIELD_MODE=paper_formula` before using the cell-disjoint launchers below. Leave that variable unset for the original implementation.
+To train on those generated inputs, set `AMOTF_FIELD_MODE=scalar_span_log` before using the cell-disjoint launchers below. Leave that variable unset for the original implementation.
 
 ## 4. Data Availability and Placement
 

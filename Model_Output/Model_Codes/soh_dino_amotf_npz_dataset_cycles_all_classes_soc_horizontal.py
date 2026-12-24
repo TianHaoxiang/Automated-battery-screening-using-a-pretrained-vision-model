@@ -598,7 +598,7 @@ def calculate_emd_weight(window_a_sorted: np.ndarray, window_b_sorted: np.ndarra
 
 def build_amotf_single_modality(series: np.ndarray, m: int, tau: int, span_set: List[int], field_mode: str = "legacy") -> np.ndarray:
     """Build weighted ordinal transitions; legacy preserves published model inputs."""
-    if field_mode not in {"legacy", "paper_formula"}:
+    if field_mode not in {"legacy", "scalar_span_log"}:
         raise ValueError(f"Unsupported AMOTF transition mode: {field_mode}")
 
     x = np.asarray(series, dtype=float)
@@ -634,14 +634,14 @@ def build_amotf_single_modality(series: np.ndarray, m: int, tau: int, span_set: 
 
             w_src = windows_sorted[t]
             w_tgt = windows_sorted[t + s]
-            if field_mode == "paper_formula":
+            if field_mode == "scalar_span_log":
                 # Paper eqs. (7)-(8): scalar difference at transition span k.
                 delta = abs(float(x[t + s]) - float(x[t]))
                 weight = 1.0 + math.log1p(delta)
             else:
                 weight = calculate_emd_weight(w_src, w_tgt)
             mat[src, tgt] += weight
-        if field_mode == "paper_formula":
+        if field_mode == "scalar_span_log":
             # Paper text following eq. (6): row-normalized transition matrix.
             row_sums = mat.sum(axis=1, keepdims=True)
             np.divide(mat, row_sums, out=mat, where=row_sums > 0)
@@ -1161,8 +1161,8 @@ def _amotf_output_paths(sample_dir: str, *, max_points: int, field_mode: Optiona
     if mode == "dense_field_m5":
         out_dir = Path(remap_known_root(sample_dir)) / "amotf_v2_dense_m5"
         suf = ""
-    elif mode == "paper_formula":
-        out_dir = Path(remap_known_root(sample_dir)) / "amotf_paper_formula"
+    elif mode == "scalar_span_log":
+        out_dir = Path(remap_known_root(sample_dir)) / "amotf_scalar_span_log"
         suf = _amotf_name_suffix(int(max_points))
     else:
         out_dir = Path(remap_known_root(sample_dir)) / "amotf"
@@ -1291,7 +1291,7 @@ def build_amotf_images_from_csv(
     num_workers: int = 0,
     field_mode: str = "legacy",
 ) -> int:
-    if field_mode not in {"legacy", "dense_field_m5", "paper_formula"}:
+    if field_mode not in {"legacy", "dense_field_m5", "scalar_span_log"}:
         raise ValueError(f"Unsupported AMOTF field mode: {field_mode}")
     if field_mode == "dense_field_m5" and int(m) != 5:
         raise ValueError("dense_field_m5 requires m=5")
@@ -3577,7 +3577,7 @@ def main() -> int:
     ap_build.add_argument("--tau", type=int, default=1)
     ap_build.add_argument("--spans", type=str, default="1,2,4,8")
     ap_build.add_argument("--max_points", type=int, default=2000)
-    ap_build.add_argument("--field_mode", choices=["legacy", "dense_field_m5", "paper_formula"], default="legacy")
+    ap_build.add_argument("--field_mode", choices=["legacy", "dense_field_m5", "scalar_span_log"], default="legacy")
     ap_build.add_argument("--overwrite", action="store_true")
     ap_build.add_argument("--num_workers", type=int, default=0)
 
@@ -3587,7 +3587,7 @@ def main() -> int:
     ap_sw.add_argument("--run_name", type=str, required=True)
 
     ap_sw.add_argument("--max_points", type=int, default=2000)
-    ap_sw.add_argument("--field_mode", choices=["legacy", "dense_field_m5", "paper_formula"], default="legacy")
+    ap_sw.add_argument("--field_mode", choices=["legacy", "dense_field_m5", "scalar_span_log"], default="legacy")
     ap_sw.add_argument("--kfold", type=int, default=5)
     ap_sw.add_argument("--split_indices_json", type=str, default="", help="Optional fixed split JSON (enables single-fold reproduction).")
     ap_sw.add_argument("--exclude_samples_txt", type=str, default=_default_exclude_samples_txt())
